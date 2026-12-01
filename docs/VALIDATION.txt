@@ -1,0 +1,16 @@
+VERIFICATIONS DU DOSSIER
+=======================
+
+- Configuration CMake et compilation Release x64 reussies avec Visual Studio
+  2026 / MSVC 19.51 et C++20.
+- Neuronne --garden help : execution reussie.
+- Evaluation jardin-modele : 450 situations, erreur moyenne humidite 1.497,
+  erreur variation sante 0.644, choix de dose identique au simulateur 428/450.
+- Evaluation jardin-modele-v2 : 450 situations, erreur moyenne humidite 1.366,
+  erreur variation sante 0.499, choix de dose identique au simulateur 430/450.
+- SHA-256 de NeuralNetwork.cpp et du PDF identiques aux originaux.
+- Depot Git local initialise sur main ; build/ exclu du versionnement.
+
+Ces verifications portent sur le code existant et l'assemblage du dossier.
+Elles ne mesurent pas une IA Quoridor, qui reste a implementer.
+Le lanceur humain ajoute n'a pas fait l'objet d'une partie complete.

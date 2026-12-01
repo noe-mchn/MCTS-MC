@@ -1,0 +1,46 @@
+PROTOCOLE QUORIDOR_PLAYER
+========================
+
+Source principale : Notice_Quoridor_Player.pdf, sections 4.1 a 4.5.
+Les messages init/start/move et les reponses P ont aussi ete observes dans
+un essai local avec deux processus de test. Les murs sont decrits par la notice.
+
+Transport : processus separes, stdin pour les messages recus, stdout pour
+les coups emis. Une ligne par message, terminee par un retour a la ligne.
+Vider le tampon de sortie apres chaque coup (std::endl ou std::flush).
+Envoyer les diagnostics sur stderr, jamais sur stdout.
+
+1. Arbitre -> IA : init nbCores budget
+   nbCores : nombre de coeurs attribues ; budget : millisecondes par coup.
+   Une seconde initiale de preparation est accordee en plus du budget par coup.
+2. Arbitre -> IA : start id
+   id=0 : premier joueur, doit immediatement calculer son premier coup.
+   id=1 : second joueur, attend le premier coup adverse.
+3. Arbitre -> IA : move t x y
+   Notification du coup adverse ; mettre a jour son etat avant de chercher.
+4. IA -> arbitre : t x y
+   Pas de prefixe move dans la reponse de l'IA.
+   Mettre aussi a jour son propre etat avec le coup choisi.
+
+Types : P = deplacement du pion, H = mur horizontal, V = mur vertical.
+Origine (0,0) en haut a gauche ; X vers la droite, Y vers le bas.
+H x y : extremite gauche sous la case (x,y).
+V x y : extremite superieure a droite de la case (x,y).
+Bornes detectees dans le parseur du binaire : pions 0..8 ; murs 0..7.
+Le respect des bornes ne suffit pas a rendre un coup legal.
+
+Exemple confirme lors de l'essai :
+  IA 0 recoit : init 2 1000
+  IA 0 recoit : start 0
+  IA 0 emet  : P 4 1
+  IA 1 recoit : move P 4 1
+  IA 1 emet  : P 4 7
+  IA 0 recoit : move P 4 7
+
+Attention : le tableau simplifie de la page 5 omet move devant les
+notifications adverses. La section 4.3 et l'essai du binaire confirment move.
+
+Delai depasse, coup invalide ou erreur de communication : perte de la partie.
+Prevoir une marge sur le budget pour la serialisation et la planification OS.
+La notice ne decrit pas de commande de fin : gerer EOF proprement.
+--autoKill permet a l'arbitre d'arreter les processus IA.

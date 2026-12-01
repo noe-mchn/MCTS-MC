@@ -1,0 +1,12 @@
+/build/
+/.vs/
+/out/
+*.user
+*.suo
+*.obj
+*.pdb
+*.ilk
+*.log
+/runtime/MonIA.exe
+/models/generated/
+/runs/
