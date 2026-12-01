@@ -13,6 +13,6 @@ set DEBUG_WALL=0
     --smt %SMT% ^
     --autoKill %AUTO_KILL% ^
 	--log %LOG% ^
-	--debugWall %DEBUG_WALL%
-	REM --player1 MyAI
+	--debugWall %DEBUG_WALL% ^
+	--player1 QuoridorAI
 	REM --player2 MyAI

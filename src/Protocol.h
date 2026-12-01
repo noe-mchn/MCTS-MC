@@ -1,65 +1,111 @@
 #include <iostream>
 #include <sstream>
 #include <vector>
+#include <array>
 
-uint8_t threadsCount = 0;
-uint32_t budgetMs = 0;
 
-enum class ActionType {
-	PMove = 'P',
-	HWall = 'H',
-	VWall = 'V'
-};
+class Board;
 
 class Player
 {
 public:
-	Player() : IsMyTurn(false);
-	~Player();
+	Player() : IsMyTurn(false) {};
+	~Player() = default;
 
 	void SetId(int id)
 	{
 		this->_id = id;
-		if (id == 0)
+		if (id == 0) {
+			this->SetNewPos(4, 0);
 			this->SetTurn(true);
+		}
+		else {
+			this->SetNewPos(4, 8);
+			this->SetTurn(false);
+		}
+		
 	}
-	
+
 	void SetNewPos(int x, int y)
 	{
 		this->x = x;
 		this->y = y;
 	}
 
-	void SetAdverseNewPos(int x, int y)
-	{
-		this->_AdversesPosX = x;
-		this->_AdversesPosY = y;
-	}
-
-	void AddHorizontalWall(int x, int y)
-	{
-		this->HorizontalwallPositions.push_back(std::make_tuple(x, y));
-	}
-
-	void AddVerticalWall(int x, int y)
-	{
-		this->VerticalwallPositions.push_back(std::make_tuple(x, y));
-	}
-	
 	void SetTurn(bool turn) {
 		this->IsMyTurn = turn;
 	}
 
-	void ReadInfo();
-private:
+	void Play(Board& board);
+
+
 	int nbrWalls = 10;
 	int _id;
 	int x;
 	int y;
 	bool IsMyTurn;
-	std::vector<std::tuple<int, int>> HorizontalwallPositions;
-	std::vector<std::tuple<int, int>> VerticalwallPositions;
-	
+
+};
+
+class Board {
+public:
+
+	void SetAdverseNewPos(int x, int y)
+	{
+		_AdversesPosX = x;
+		_AdversesPosY = y;
+	}
+
+	bool CanPlaceHWall(int x, int y) {
+		if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
+			this->HWalls[x][y] || this->VWalls[x][y] ||
+			(x < 7 && this->HWalls[x + 1][y]) ||
+			(x > 0 && this->HWalls[x - 1][y])) {
+			return false;
+		}
+		
+		return true;
+	}
+	bool CanPlaceVWall(int x, int y) {
+		if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
+			this->VWalls[x][y] || this->HWalls[x][y] ||
+			(y < 7 && this->VWalls[x][y + 1]) ||
+			(y > 0 && this->VWalls[x][y - 1])) {
+			return false;
+		}
+		return true;
+	}
+
+	void PlaceHWall(int x, int y)
+	{
+		this->HWalls[x][y] = true;
+		this->HWalls[x + 1][y] = true;
+	}
+
+	void PlaceVWall(int x, int y)
+	{
+		this->VWalls[x][y] = true;
+		this->VWalls[x][y + 1] = true;
+	}
+
+
+	void ReadInfo(Player& player);
+
+
+	Board() = default;
+	~Board() = default;
+	int threadsCount = 0;
+	int budgetMs = 0;
+
+	std::array<std::array<bool, 9>, 9> HWalls{false};
+	std::array<std::array<bool, 9>, 9> VWalls{false};
+
 	int _AdversesPosX;
 	int _AdversesPosY;
+	int _AdversesWallNbr;
+	
+	
+	bool IsRunning = false;
 };
+
+class GameState {};
