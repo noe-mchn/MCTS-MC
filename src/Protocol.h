@@ -14,14 +14,6 @@ public:
 	void SetId(int id)
 	{
 		this->_id = id;
-		if (id == 0) {
-			this->SetNewPos(4, 0);
-			this->SetTurn(true);
-		}
-		else {
-			this->SetNewPos(4, 8);
-			this->SetTurn(false);
-		}
 	}
 
 	void SetNewPos(int x, int y)
@@ -34,13 +26,68 @@ public:
 		this->IsMyTurn = turn;
 	}
 
+	void MoveDown()
+	{
+		this->SetNewPos(this->x, this->y + 1);
+	}
+	void MoveUp()
+	{
+		this->SetNewPos(this->x, this->y - 1);
+	}
+	void MoveLeft()
+	{
+		this->SetNewPos(this->x - 1, this->y);
+	}
+	void MoveRight()
+	{
+		this->SetNewPos(this->x + 1, this->y);
+	}
+
+	void JumpDown()
+	{
+		this->SetNewPos(this->x, this->y + 2);
+	}
+	void JumpUp()
+	{
+		this->SetNewPos(this->x, this->y - 2);
+	}
+	void JumpLeft()
+	{
+		this->SetNewPos(this->x - 2, this->y);
+	}
+	void JumpRight()
+	{
+		this->SetNewPos(this->x + 2, this->y);
+	}
+
 	void checkMove(Board& board);
+	void Move(Board& board);
 	void Play(Board& board);
+	void DiagonalJump(Board& board);
+
+	void ResetAfterTurn()
+	{
+		this->SetTurn(false);
+		this->CanMoveDown = false;
+		this->CanMoveLeft = false;
+		this->CanMoveUp = false;
+		this->CanMoveRight = false;
+		this->collisionDown = false;
+		this->collisionLeft = false;
+		this->collisionUp = false;
+		this->collisionRight = false;
+	}
 
 	bool CanMoveDown = false;
 	bool CanMoveUp = false;
 	bool CanMoveLeft = false;
 	bool CanMoveRight = false;
+
+	bool collisionDown = false;
+	bool collisionUp = false;
+	bool collisionLeft = false;
+	bool collisionRight = false;
+
 	int nbrWalls = 10;
 	int _id;
 	int x;
