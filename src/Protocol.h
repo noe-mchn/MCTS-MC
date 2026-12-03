@@ -60,6 +60,21 @@ public:
 		this->SetNewPos(this->x + 2, this->y);
 	}
 
+	void AddHWall(Board& board, int x, int y)
+	{
+		board.PlaceHWall(x, y);
+		this->nbrWalls--;
+		this->SetTurn(false);
+	}
+
+	void AddVWall(Board& board, int x, int y)
+	{
+		board.PlaceVWall(x, y);
+		this->nbrWalls--;
+		this->SetTurn(false);
+	}
+
+
 	void checkMove(Board& board);
 	void Move(Board& board);
 	void Play(Board& board);

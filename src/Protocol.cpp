@@ -140,22 +140,17 @@ void Player::Play(Board& board)
 {
 	if (this->IsMyTurn) { 
 		if (this->nbrWalls > 0) {
-			if (board._AdversesPosY == 1) {
-				if (board.CanPlaceHWall(board._AdversesPosX, 0)) {
-					board.PlaceHWall(board._AdversesPosX, 0);
-					std::cout << "H " << board._AdversesPosX << " " << 0 << std::endl;
-					this->nbrWalls--;
-					this->SetTurn(false);
-					return;
-				}
-				else if (board.CanPlaceHWall(board._AdversesPosX - 1, 0)) {
-					board.PlaceHWall(board._AdversesPosX - 1, 0);
-					std::cout << "H " << board._AdversesPosX - 1 << " " << 0 << std::endl;
-					this->nbrWalls--;
-					this->SetTurn(false);
-					return;
-				}
+			if (board.CanPlaceHWall(board._AdversesPosX, 0)) {
+				this->AddHWall(board, board._AdversesPosX, 0);
+				std::cout << "H " << board._AdversesPosX << " " << 0 << std::endl;
+				return;
 			}
+			else if (board.CanPlaceHWall(board._AdversesPosX - 1, 0)) {
+				this->AddVWall(board, board._AdversesPosX - 1, 0);
+				std::cout << "H " << board._AdversesPosX - 1 << " " << 0 << std::endl;
+				return;
+			}
+			
 		}
 		this->checkMove(board);
 		this->Move(board);
