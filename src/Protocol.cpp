@@ -38,9 +38,7 @@ void Board::ReadInfo(Player& player)
 void Player::Play(Board& board)
 {
 	if (this->IsMyTurn) { 
-		std::cerr << " nbr wall " << this->nbrWalls << std::endl;
 		if (this->nbrWalls > 0) {
-			std::cerr << "pos adverse " << board._AdversesPosY << std::endl;
 			if (board._AdversesPosY == 1) {
 				if (board.CanPlaceHWall(board._AdversesPosX, 0)) {
 					board.PlaceHWall(board._AdversesPosX, 0);
