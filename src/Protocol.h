@@ -3,7 +3,6 @@
 #include <vector>
 #include <array>
 
-
 class Board;
 
 class Player
@@ -23,7 +22,6 @@ public:
 			this->SetNewPos(4, 8);
 			this->SetTurn(false);
 		}
-		
 	}
 
 	void SetNewPos(int x, int y)
@@ -36,9 +34,13 @@ public:
 		this->IsMyTurn = turn;
 	}
 
+	void checkMove(Board& board);
 	void Play(Board& board);
 
-
+	bool CanMoveDown = false;
+	bool CanMoveUp = false;
+	bool CanMoveLeft = false;
+	bool CanMoveRight = false;
 	int nbrWalls = 10;
 	int _id;
 	int x;
@@ -61,6 +63,7 @@ public:
 			this->HWalls[x][y] || this->VWalls[x][y] ||
 			(x < 7 && this->HWalls[x + 1][y]) ||
 			(x > 0 && this->HWalls[x - 1][y])) {
+			std::cerr << "false" << std::endl;
 			return false;
 		}
 		
