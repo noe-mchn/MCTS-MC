@@ -155,6 +155,7 @@ public:
 		this->collisionLeft = false;
 		this->collisionUp = false;
 		this->collisionRight = false;
+		this->CanDiagonalJump = false;
 	}
 
 	bool CanMoveDown = false;
@@ -166,6 +167,8 @@ public:
 	bool collisionUp = false;
 	bool collisionLeft = false;
 	bool collisionRight = false;
+
+	bool CanDiagonalJump = false;
 
 	int nbrWalls = 10;
 	int _id;

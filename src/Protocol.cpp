@@ -41,7 +41,7 @@ void Player::DiagonalJump(Board& board)
 			this->SetNewPos(this->x + 1, this->y + 1);
 		}
 	}
-	else if (this->collisionUp == true && board.HWalls[this->x][this->y - 1] == true) {
+	else if (this->collisionUp == true && board.HWalls[this->x][this->y - 2] == true) {
 		if (this->x > 0 && board.VWalls[this->x - 1][this->y - 1] == false) {
 			this->SetNewPos(this->x - 1, this->y - 1);
 		}
@@ -49,7 +49,10 @@ void Player::DiagonalJump(Board& board)
 			this->SetNewPos(this->x + 1, this->y - 1);
 		}
 	}
-	else if (this->collisionLeft == true && board.VWalls[this->x - 1][this->y] == true) {
+	else if (this->collisionLeft == true && board.VWalls[this->x - 2][this->y] == true) {
+		std::cerr << "collisionLeft in diagonal jump" << std::endl;
+			std::cerr << "pos x: " << this->x << " pos y: " << this->y << std::endl;
+			std::cerr << "new pos x: " << this->x - 1 << "new pos y: " << this->y - 1 << std::endl;
 		if (this->y > 0 && board.HWalls[this->x - 1][this->y - 1] == false) {
 			this->SetNewPos(this->x - 1, this->y - 1);
 		}
@@ -65,40 +68,71 @@ void Player::DiagonalJump(Board& board)
 			this->SetNewPos(this->x + 1, this->y + 1);
 		}
 	}
+	std::cerr << "end of diagonal jump" << std::endl;
 }
 
 void Player::Move(Board& board)
 {
 	if (this->_id == 0) {
-		if (this->collisionDown == true && board.HWalls[this->x][this->y + 1] == false && this->y < 7) {
-			this->JumpDown();
-		}
-		else if (this->collisionLeft == true && board.VWalls[this->x - 2][this->y] == false && this->x > 1) {
-			this->JumpLeft();
-		}
-		else if (this->collisionRight == true && board.VWalls[this->x + 1][this->y] == false && this->x < 7) {
-			this->JumpRight();
-		}
-		else if (this->collisionUp == true && board.HWalls[this->x][this->y - 2] == false && this->y > 1) {
-			this->JumpUp();
+		if (this->collisionDown == true || this->collisionLeft == true || this->collisionRight == true || this->collisionUp == true) {
+			
+			if (this->y < 7 && this->collisionDown == true) {
+				std::cerr << "checkjumpdown" << std::endl;
+				if (board.HWalls[this->x][this->y + 1] == false) {
+					this->JumpDown();
+					std::cerr << "JumpDown" << std::endl;
+					return;
+				}
+			}
+			if (this->x > 1 && this->collisionLeft == true) {
+				std::cerr << "checkjumpleft" << std::endl;
+				if (board.VWalls[this->x - 2][this->y] == false) {
+					this->JumpLeft();
+					std::cerr << "JumpLeft" << std::endl;
+					return;
+				}
+			}
+			if (this->x < 7 && this->collisionRight == true) {
+				std::cerr << "checkjumpright" << std::endl;
+				if (board.VWalls[this->x + 1][this->y] == false) {
+					this->JumpRight();
+					std::cerr << "JumpRight" << std::endl;
+					return;
+				}
+			}
+			if (this->y > 1 && this->collisionUp == true) {
+				std::cerr << "checkjumpup" << std::endl;
+				if (board.HWalls[this->x][this->y - 2] == false) {
+					this->JumpUp();
+					std::cerr << "JumpUp" << std::endl;
+					return;
+				}
+			}
+			if (this->CanDiagonalJump == true) {
+				std::cerr << "checkdiagonaljump" << std::endl;
+				this->DiagonalJump(board);
+				std::cerr << "DiagonalJump finished" << std::endl;
+				return;
+			}
+
 		}
 		
-		else if (this->CanMoveDown == true) {
+		if (this->CanMoveDown == true) {
 			this->MoveDown();
-			
+			std::cerr << "MoveDown" << std::endl;
 		}
 		else if (this->CanMoveLeft == true) {
 			this->MoveLeft();
+			std::cerr << "MoveLeft" << std::endl;
 		}
 		else if (this->CanMoveRight == true) {
 			this->MoveRight();
+			std::cerr << "MoveRight" << std::endl;
 		}
 		else if (this->CanMoveUp == true) {
 			this->MoveUp();
+			std::cerr << "MoveUp" << std::endl;
 		}
-		else if (this->collisionDown == true || this->collisionUp == true || this->collisionLeft == true || this->collisionRight == true) {
-			this->DiagonalJump(board);
-		}	
 	}
 
 	if (this->_id == 1) {
@@ -114,8 +148,7 @@ void Player::Move(Board& board)
 		else if (this->collisionRight == true && board.VWalls[this->x + 1][this->y] == false && this->x < 7) {
 			this->JumpRight();
 		}
-		
-		else if (this->collisionDown == true || this->collisionUp == true || this->collisionLeft == true || this->collisionRight == true) {
+		else if (this->CanDiagonalJump == true) {
 			this->DiagonalJump(board);
 		}
 		else if (this->CanMoveUp == true) {
@@ -149,9 +182,6 @@ void Player::Play(Board& board)
 				std::cout << "V " << board._AdversesPosX << " " << 0 << std::endl;
 				return;
 			}
-			
-			
-			
 		}
 		this->checkMove(board);
 		this->Move(board);
@@ -164,48 +194,78 @@ void Player::Play(Board& board)
 
 void Player::checkMove(Board& board)
 {	
-	
-
 	if (this->y == 8) {
 		this->CanMoveDown = false;
 	}
 	else if (board.HWalls[this->x][this->y] == false) {
 		this->CanMoveDown = true;
+		std::cerr << "CanMoveDown" << std::endl;
 	}
 	if (this->x == 0) {
 		this->CanMoveLeft = false;
 	}
 	else if (board.VWalls[this->x - 1][this->y] == false) {
 		this->CanMoveLeft = true;
+		std::cerr << "CanMoveLeft" << std::endl;
 	}
 	if (this->y == 0) {
 		this->CanMoveUp = false;
 	}
 	else if (board.HWalls[this->x][this->y - 1] == false) {
 		this->CanMoveUp = true;
+		std::cerr << "CanMoveUp" << std::endl;
 	}
 	if (this->x == 8) {
 		this->CanMoveRight = false;
 	}
 	else if (board.VWalls[this->x][this->y] == false) {
 		this->CanMoveRight = true;
+		std::cerr << "CanMoveRight" << std::endl;
 	}
 
 	if (board._AdversesPosX == this->x && board._AdversesPosY == this->y + 1 && board.HWalls[this->x][this->y] == false) {
 		this->CanMoveDown = false;
 		this->collisionDown = true;
+		std::cerr << "collisionDown" << std::endl;
 	}
 	else if (board._AdversesPosX == this->x - 1 && board._AdversesPosY == this->y && board.VWalls[this->x - 1][this->y] == false) {
 		this->CanMoveLeft = false;
 		this->collisionLeft = true;
+		std::cerr << "collisionLeft" << std::endl;
 	}
 	else if (board._AdversesPosX == this->x && board._AdversesPosY == this->y - 1 && board.HWalls[this->x][this->y - 1] == false) {
 		this->CanMoveUp = false;
 		this->collisionUp = true;
+		std::cerr << "collisionUp" << std::endl;
 	}
 	else if (board._AdversesPosX == this->x + 1 && board._AdversesPosY == this->y && board.VWalls[this->x][this->y] == false) {
 		this->CanMoveRight = false;
 		this->collisionRight = true;
+		std::cerr << "collisionRight" << std::endl;
+	}
+	if (this->collisionDown == true || this->collisionUp == true || this->collisionLeft == true || this->collisionRight == true) {
+		if (this->collisionDown == true && (board.VWalls[this->x - 1][this->y + 1] == false
+			|| board.VWalls[this->x][this->y + 1] == false)) {
+			this->CanDiagonalJump = true;
+			std::cerr << "CanDiagonalJump" << std::endl;
+		}
+		if (this->collisionUp == true && (board.VWalls[this->x - 1][this->y - 1] == false
+			|| board.VWalls[this->x][this->y - 1] == false)) {
+			this->CanDiagonalJump = true;
+			std::cerr << "CanDiagonalJump" << std::endl;
+		}
+		
+		if (this->collisionLeft == true && (board.HWalls[this->x - 1][this->y - 1] == false
+			|| board.HWalls[this->x - 1][this->y] == false)) {
+			this->CanDiagonalJump = true;
+			std::cerr << "CanDiagonalJump" << std::endl;
+		}
+		if (this->collisionRight == true && (board.HWalls[this->x][this->y - 1] == false
+			|| board.HWalls[this->x][this->y] == false)) {
+			this->CanDiagonalJump = true;
+			std::cerr << "CanDiagonalJump" << std::endl;
+		}
+
 	}
 }
 
