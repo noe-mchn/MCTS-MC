@@ -1,10 +1,7 @@
 #include "Protocol.h"
 
-void Board::ReadInfo(Player& player)
+void Board::ReadInfo()
 {
-	if (player.IsMyTurn) {
-		return;
-	}
 	std::string line, type;
 	int x, y;
 	while (std::getline(std::cin, line)) {
@@ -29,7 +26,6 @@ void Board::ReadInfo(Player& player)
 				this->PlaceVWall(x, y);
 				this->_AdversesWallNbr--;
 			}
-			player.SetTurn(true);
 			return;
 		}
 	}
@@ -61,7 +57,7 @@ void Player::DiagonalJump(Board& board)
 			this->SetNewPos(this->x - 1, this->y + 1);
 		}
 	}
-	else if (this->collisionRight == true && board.VWalls[this->x][this->y] == true) {
+	else if (this->collisionRight == true && board.VWalls[this->x + 1][this->y] == true) {
 		if (this->y > 0 && board.HWalls[this->x + 1][this->y - 1] == false) {
 			this->SetNewPos(this->x + 1, this->y - 1);
 		}
@@ -86,9 +82,7 @@ void Player::Move(Board& board)
 		else if (this->collisionUp == true && board.HWalls[this->x][this->y - 2] == false && this->y > 1) {
 			this->JumpUp();
 		}
-		else if (this->collisionDown == true || this->collisionUp == true || this->collisionLeft == true || this->collisionRight == true) {
-			this->DiagonalJump(board);
-		}
+		
 		else if (this->CanMoveDown == true) {
 			this->MoveDown();
 			
@@ -102,6 +96,9 @@ void Player::Move(Board& board)
 		else if (this->CanMoveUp == true) {
 			this->MoveUp();
 		}
+		else if (this->collisionDown == true || this->collisionUp == true || this->collisionLeft == true || this->collisionRight == true) {
+			this->DiagonalJump(board);
+		}	
 	}
 
 	if (this->_id == 1) {
@@ -140,16 +137,20 @@ void Player::Play(Board& board)
 {
 	if (this->IsMyTurn) { 
 		if (this->nbrWalls > 0) {
-			if (board.CanPlaceHWall(board._AdversesPosX, 0)) {
-				this->AddHWall(board, board._AdversesPosX, 0);
-				std::cout << "H " << board._AdversesPosX << " " << 0 << std::endl;
+			if (board._AdversesPosY == 2) {
+				if (board.CanPlaceHWall(board._AdversesPosX, 1)) {
+					this->AddHWall(board, board._AdversesPosX, 1);
+					std::cout << "H " << board._AdversesPosX << " " << 1 << std::endl;
+					return;
+				}
+			}
+			if (board.CanPlaceVWall(board._AdversesPosX, 0)) {
+				this->AddVWall(board, board._AdversesPosX, 0);
+				std::cout << "V " << board._AdversesPosX << " " << 0 << std::endl;
 				return;
 			}
-			else if (board.CanPlaceHWall(board._AdversesPosX - 1, 0)) {
-				this->AddVWall(board, board._AdversesPosX - 1, 0);
-				std::cout << "H " << board._AdversesPosX - 1 << " " << 0 << std::endl;
-				return;
-			}
+			
+			
 			
 		}
 		this->checkMove(board);
@@ -163,6 +164,8 @@ void Player::Play(Board& board)
 
 void Player::checkMove(Board& board)
 {	
+	
+
 	if (this->y == 8) {
 		this->CanMoveDown = false;
 	}
@@ -250,8 +253,13 @@ int main()
 		if ((player._id == 0 && player.y == 8) || (player._id == 1 && player.y == 0)) {
 			board.IsRunning = false;
 		}
-		board.ReadInfo(player);
-		player.Play(board);
+		if (player.IsMyTurn == true) {
+			player.Play(board);
+		}
+		else {
+			board.ReadInfo();
+			player.SetTurn(true);
+		}
 	}
 	return 0;
 }

@@ -3,7 +3,66 @@
 #include <vector>
 #include <array>
 
-class Board;
+
+class Board {
+public:
+
+	Board() = default;
+	~Board() = default;
+
+	void SetAdverseNewPos(int x, int y)
+	{
+		_AdversesPosX = x;
+		_AdversesPosY = y;
+	}
+
+	bool CanPlaceHWall(int x, int y) {
+		if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
+			this->HWalls[x][y] || this->VWalls[x][y] ||
+			(x < 7 && this->HWalls[x + 1][y]) ||
+			(x > 0 && this->HWalls[x - 1][y])) {
+			return false;
+		}
+
+		return true;
+	}
+
+	bool CanPlaceVWall(int x, int y) {
+		if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
+			this->VWalls[x][y] || this->HWalls[x][y] ||
+			(y < 7 && this->VWalls[x][y + 1]) ||
+			(y > 0 && this->VWalls[x][y - 1])) {
+			return false;
+		}
+		return true;
+	}
+
+	void PlaceHWall(int x, int y)
+	{
+		this->HWalls[x][y] = true;
+		this->HWalls[x + 1][y] = true;
+	}
+
+	void PlaceVWall(int x, int y)
+	{
+		this->VWalls[x][y] = true;
+		this->VWalls[x][y + 1] = true;
+	}
+
+	void ReadInfo();
+
+	int threadsCount = 0;
+	int budgetMs = 0;
+
+	std::array<std::array<bool, 9>, 9> HWalls{ false };
+	std::array<std::array<bool, 9>, 9> VWalls{ false };
+
+	int _AdversesPosX;
+	int _AdversesPosY;
+	int _AdversesWallNbr;
+
+	bool IsRunning = false;
+};
 
 class Player
 {
@@ -30,14 +89,17 @@ public:
 	{
 		this->SetNewPos(this->x, this->y + 1);
 	}
+	
 	void MoveUp()
 	{
 		this->SetNewPos(this->x, this->y - 1);
 	}
+	
 	void MoveLeft()
 	{
 		this->SetNewPos(this->x - 1, this->y);
 	}
+	
 	void MoveRight()
 	{
 		this->SetNewPos(this->x + 1, this->y);
@@ -47,14 +109,17 @@ public:
 	{
 		this->SetNewPos(this->x, this->y + 2);
 	}
+	
 	void JumpUp()
 	{
 		this->SetNewPos(this->x, this->y - 2);
 	}
+	
 	void JumpLeft()
 	{
 		this->SetNewPos(this->x - 2, this->y);
 	}
+	
 	void JumpRight()
 	{
 		this->SetNewPos(this->x + 2, this->y);
@@ -73,7 +138,6 @@ public:
 		this->nbrWalls--;
 		this->SetTurn(false);
 	}
-
 
 	void checkMove(Board& board);
 	void Move(Board& board);
@@ -108,69 +172,4 @@ public:
 	int x;
 	int y;
 	bool IsMyTurn;
-
 };
-
-class Board {
-public:
-
-	void SetAdverseNewPos(int x, int y)
-	{
-		_AdversesPosX = x;
-		_AdversesPosY = y;
-	}
-
-	bool CanPlaceHWall(int x, int y) {
-		if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
-			this->HWalls[x][y] || this->VWalls[x][y] ||
-			(x < 7 && this->HWalls[x + 1][y]) ||
-			(x > 0 && this->HWalls[x - 1][y])) {
-			std::cerr << "false" << std::endl;
-			return false;
-		}
-		
-		return true;
-	}
-	bool CanPlaceVWall(int x, int y) {
-		if (x < 0 || x >= 8 || y < 0 || y >= 8 ||
-			this->VWalls[x][y] || this->HWalls[x][y] ||
-			(y < 7 && this->VWalls[x][y + 1]) ||
-			(y > 0 && this->VWalls[x][y - 1])) {
-			return false;
-		}
-		return true;
-	}
-
-	void PlaceHWall(int x, int y)
-	{
-		this->HWalls[x][y] = true;
-		this->HWalls[x + 1][y] = true;
-	}
-
-	void PlaceVWall(int x, int y)
-	{
-		this->VWalls[x][y] = true;
-		this->VWalls[x][y + 1] = true;
-	}
-
-
-	void ReadInfo(Player& player);
-
-
-	Board() = default;
-	~Board() = default;
-	int threadsCount = 0;
-	int budgetMs = 0;
-
-	std::array<std::array<bool, 9>, 9> HWalls{false};
-	std::array<std::array<bool, 9>, 9> VWalls{false};
-
-	int _AdversesPosX;
-	int _AdversesPosY;
-	int _AdversesWallNbr;
-	
-	
-	bool IsRunning = false;
-};
-
-class GameState {};
