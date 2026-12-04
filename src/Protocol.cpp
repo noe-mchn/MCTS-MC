@@ -290,6 +290,7 @@ void InitData(Board& board, Player& player)
 				board.SetAdverseNewPos(4, 8);
 				player.SetNewPos(4, 0);
 				player.SetTurn(true);
+				board.TimeStart();
 			}
 			else {
 				board.SetAdverseNewPos(4, 0);

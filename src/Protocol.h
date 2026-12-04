@@ -2,7 +2,7 @@
 #include <sstream>
 #include <vector>
 #include <array>
-
+#include <chrono>
 
 class Board {
 public:
@@ -51,6 +51,25 @@ public:
 
 	void ReadInfo();
 
+	void TimeStart()
+	{
+		this->Timer = std::chrono::steady_clock::now();
+	}
+
+	bool UpdateTime()
+	{
+		auto currentTime = std::chrono::steady_clock::now();
+		auto elapsedTime = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - this->Timer).count();
+		this->budgetMs -= elapsedTime;
+		this->Timer = currentTime;
+		if (this->Timer > static_cast<std::chrono::steady_clock::time_point>(std::chrono::milliseconds(this->budgetMs - 10))) {
+			return true;
+		}
+		return false;
+	}
+
+
+
 	int threadsCount = 0;
 	int budgetMs = 0;
 
@@ -62,6 +81,8 @@ public:
 	int _AdversesWallNbr;
 
 	bool IsRunning = false;
+	
+	std::chrono::steady_clock::time_point Timer;
 };
 
 class Player
