@@ -25,6 +25,7 @@ int main()
                 }
 
                 options.budgetMs = command.budgetMs;
+				options.Cores = command.cores;
                 initialized = true;
                 continue;
             }

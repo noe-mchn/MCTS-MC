@@ -6,6 +6,7 @@
 #include <random>
 #include <stdexcept>
 #include <vector>
+#include <mutex>
 
 namespace quoridor 
 {
@@ -78,6 +79,14 @@ double distanceEvaluation(const GameState& state)
     return std::tanh(0.18 * (state.distanceToGoal(other) - state.distanceToGoal(me)) + 0.03 * (state.wallsLeft[me] - state.wallsLeft[other]));
 }
 
+void RunWorker(const int threadId, std::vector<Node>& tree, const SearchOptions& opt,
+    const std::chrono::steady_clock::time_point& deadline, const GameState& initial,
+    const Evaluator& eval, std::mutex& m, int& iter)
+{
+
+}
+
+
 SearchResult search(const GameState& initial, const SearchOptions& opt, const Evaluator& eval)
 {
     if (opt.budgetMs <= 0 || opt.maxIterations < 0 || opt.rolloutPlies < 0 || opt.maxDepth <= 0 || opt.maxNodes < 1 || !std::isfinite(opt.exploration) || opt.exploration < 0 || !eval)
@@ -93,6 +102,9 @@ SearchResult search(const GameState& initial, const SearchOptions& opt, const Ev
     const auto begin = Clock::now();
     const int margin = std::min(20, std::max(1, opt.budgetMs / 10));
     const auto deadline = begin + std::chrono::milliseconds(std::max(0, opt.budgetMs - margin));
+    std::mutex m;
+    std::exception WorkerException;
+	std::vector<std::jthread> threads;
     SearchResult result;
     result.move = forwardMove(initial);
     auto first = initial;
@@ -106,10 +118,15 @@ SearchResult search(const GameState& initial, const SearchOptions& opt, const Ev
 
     std::mt19937 rng(opt.seed);
     std::vector<Node> tree;
+	threads.reserve(opt.Cores);
     tree.reserve(std::min<std::size_t>(opt.maxNodes, 4096));
     Node root;
     root.state = initial;
     tree.push_back(std::move(root));
+
+    for (int i = 0; i < opt.Cores; i++) {
+        threads.emplace_back(RunWorker, i, std::ref(tree), opt, deadline, initial, eval, std::ref(m), std::ref(result.iterations));
+    }
 
     while (result.iterations < opt.maxIterations && Clock::now() < deadline)
     {
