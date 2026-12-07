@@ -1,0 +1,216 @@
+#include "MCTS.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace quoridor 
+{
+
+namespace 
+{
+
+using Clock = std::chrono::steady_clock;
+struct Node
+{
+    GameState state;
+    Move incoming;
+    int parent = -1;
+    int visits = 0;
+    double total = 0;
+    bool expanded = false;
+    std::vector<Move> pending;
+    std::vector<int> children;
+};
+
+Move forwardMove(const GameState& state) 
+{
+    const auto moves = state.pawnMoves();
+    if (moves.empty())
+    {
+        throw std::logic_error("No legal pawn move");
+    }
+
+    auto best = moves.front();
+    int bestDistance = 100;
+    for (auto move : moves)
+    {
+        auto next = state;
+        next.play(move);
+        const int NextDistanceToGoal = next.distanceToGoal(state.turn);
+        if (NextDistanceToGoal < bestDistance)
+        {
+            bestDistance = NextDistanceToGoal; best = move;
+        }
+    }
+
+    return best;
+}
+
+double valueForRoot(const GameState& state, int root, const Evaluator& eval)
+{
+    if (state.winner() >= 0)
+    {
+        return state.winner() == root ? 1.0 : -1.0;
+    }
+
+    const double value = eval(state);
+    if (!std::isfinite(value))
+    {
+        throw std::runtime_error("Non-finite evaluator output");
+    }
+
+    return std::clamp(value, -1.0, 1.0) * (state.turn == root ? 1.0 : -1.0);
+}
+}
+
+double distanceEvaluation(const GameState& state)
+{
+    const int me = state.turn, other = 1-me;
+    if (state.winner() >= 0)
+    {
+        return state.winner() == me ? 1.0 : -1.0;
+    }
+
+    return std::tanh(0.18 * (state.distanceToGoal(other) - state.distanceToGoal(me)) + 0.03 * (state.wallsLeft[me] - state.wallsLeft[other]));
+}
+
+SearchResult search(const GameState& initial, const SearchOptions& opt, const Evaluator& eval)
+{
+    if (opt.budgetMs <= 0 || opt.maxIterations < 0 || opt.rolloutPlies < 0 || opt.maxDepth <= 0 || opt.maxNodes < 1 || !std::isfinite(opt.exploration) || opt.exploration < 0 || !eval)
+    {
+        throw std::invalid_argument("Invalid search options");
+    }
+
+    if (initial.winner() >= 0)
+    {
+        throw std::invalid_argument("Game already finished");
+    }
+
+    const auto begin = Clock::now();
+    const int margin = std::min(20, std::max(1, opt.budgetMs / 10));
+    const auto deadline = begin + std::chrono::milliseconds(std::max(0, opt.budgetMs - margin));
+    SearchResult result;
+    result.move = forwardMove(initial);
+    auto first = initial;
+    first.play(result.move);
+
+    if (first.winner() == initial.turn)
+    {
+        result.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
+        return result;
+    }
+
+    std::mt19937 rng(opt.seed);
+    std::vector<Node> tree;
+    tree.reserve(std::min<std::size_t>(opt.maxNodes, 4096));
+    Node root;
+    root.state = initial;
+    tree.push_back(std::move(root));
+
+    while (result.iterations < opt.maxIterations && Clock::now() < deadline)
+    {
+        int index = 0, depth = 0;
+        while (tree[index].state.winner() < 0 && depth < opt.maxDepth && Clock::now() < deadline)
+        {
+            if (!tree[index].expanded)
+            {
+                tree[index].pending = tree[index].state.legalMoves();
+                std::shuffle(tree[index].pending.begin(), tree[index].pending.end(), rng);
+                std::stable_partition(tree[index].pending.begin(), tree[index].pending.end(), [](Move m) { return m.type != 'P'; });
+                tree[index].expanded = true;
+            }
+
+            if (Clock::now() >= deadline)
+            {
+                break;
+            }
+
+            if (!tree[index].pending.empty() && tree.size() < opt.maxNodes)
+            {
+                auto move = tree[index].pending.back();
+                tree[index].pending.pop_back();
+                Node child;
+                child.state = tree[index].state;
+                child.state.play(move);
+                child.incoming = move;
+                child.parent = index;
+                const int next = static_cast<int>(tree.size());
+                tree.push_back(std::move(child));
+                tree[index].children.push_back(next);
+                index = next;
+                ++depth;
+                break;
+            }
+
+            if (tree[index].children.empty())
+            {
+                break;
+            }
+
+            const double sign = tree[index].state.turn == initial.turn ? 1.0 : -1.0;
+            double best = -std::numeric_limits<double>::infinity();
+            int chosen = tree[index].children.front();
+            for (int children : tree[index].children)
+            {
+                const auto& child = tree[children];
+                const double score = child.visits == 0 ? std::numeric_limits<double>::infinity()
+                    : sign * child.total / child.visits
+                    + opt.exploration * std::sqrt(std::log(static_cast<double>(tree[index].visits) + 1) / child.visits);
+
+                if (score > best)
+                {
+                    best = score; chosen = children;
+                }
+            }
+
+            index = chosen;
+            ++depth;
+        }
+
+        auto rollout = tree[index].state;
+
+        for (int i = 0; i < opt.rolloutPlies && rollout.winner() < 0 && Clock::now() < deadline; ++i)
+        {
+            auto move = forwardMove(rollout);
+            if (rng() % 5 == 0)
+            {
+                const auto moves = rollout.pawnMoves();
+                move = moves[rng() % moves.size()];
+            }
+
+            rollout.play(move);
+        }
+
+        const double value = valueForRoot(rollout, initial.turn, eval);
+        for (int n = index; n >= 0; n = tree[n].parent)
+        {
+            ++tree[n].visits;
+            tree[n].total += value;
+        }
+
+        ++result.iterations;
+    }
+
+    int bestVisits = -1;
+    double bestMean = -2;
+    for (int c : tree[0].children)
+    {
+        const auto& child = tree[c];
+        const double mean = child.visits ? child.total / child.visits : -2;
+        if (child.visits > bestVisits || (child.visits == bestVisits && mean > bestMean))
+        {
+            bestVisits = child.visits;
+            bestMean = mean;
+            result.move = child.incoming;
+        }
+    }
+
+    result.nodes = tree.size();
+    result.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
+    return result;
+}
+}
