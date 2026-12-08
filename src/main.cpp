@@ -4,6 +4,12 @@
 #include <stdexcept>
 #include <string>
 
+
+//Éviter de vérifier deux fois un coup légal
+//Réduire les allocations des listes de coups
+//Compacter le plateau
+//Réutiliser l’arbre entre les coups
+
 int main()
 {
     using namespace quoridor;
