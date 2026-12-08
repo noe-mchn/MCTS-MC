@@ -10,6 +10,7 @@ namespace quoridor
 struct SearchOptions
 {
     int budgetMs = 1000;
+	int Cores = 1;
     int maxIterations = 100000;
     int rolloutPlies = 8;
     int maxDepth = 80;

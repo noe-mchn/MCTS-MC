@@ -9,7 +9,7 @@ copy /Y "%AI_BINARY%" "%~dp0..\runtime\MonIA.exe" >nul
 if errorlevel 1 exit /b 1
 pushd "%~dp0..\runtime"
 if errorlevel 1 exit /b 1
-Quoridor_Player.exe --player1 MonIA --cores 1 --budget 1000 --smt 0 --autoKill 1 --log 1
+Quoridor_Player.exe --player1 MonIA --player2 MonIA --threads 4 --budget 1000 --smt 0 --autoKill 1 --log 1 --maxMoves 100
 set "GAME_EXIT=%ERRORLEVEL%"
 popd
 exit /b %GAME_EXIT%
