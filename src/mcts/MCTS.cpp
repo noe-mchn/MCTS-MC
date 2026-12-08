@@ -6,6 +6,7 @@
 #include <random>
 #include <stdexcept>
 #include <vector>
+#include <mutex>
 
 namespace quoridor 
 {
@@ -27,8 +28,7 @@ struct Node
     // Q = W/N lorsque N > 0. Le signe est adapte seulement lors de la selection.
     int visits = 0;
     double total = 0;
-    // expanded signifie que la liste des coups a ete generee, pas que tous les
-    // enfants sont crees. pending contient les coups restant a developper.
+	int inFlight = 0;
     bool expanded = false;
     std::vector<Move> pending;
     std::vector<int> children;
@@ -77,7 +77,6 @@ double valueForRoot(const GameState& state, int root, const Evaluator& eval)
     {
         throw std::runtime_error("Non-finite evaluator output");
     }
-
     return std::clamp(value, -1.0, 1.0) * (state.turn == root ? 1.0 : -1.0);
 }
 }
@@ -96,9 +95,135 @@ double distanceEvaluation(const GameState& state)
     return std::tanh(0.18 * (state.distanceToGoal(other) - state.distanceToGoal(me)) + 0.03 * (state.wallsLeft[me] - state.wallsLeft[other]));
 }
 
-// Une recherche par coup : selection UCT, ajout d'au plus un noeud, simulation
-// courte, puis mise a jour de N/W jusqu'a la racine. Les boucles evitent une
-// pile d'appels recursive proportionnelle a la profondeur de l'arbre.
+void RunWorker(const int threadId, std::vector<Node>& tree, const SearchOptions& opt,
+    const std::chrono::steady_clock::time_point& deadline, const GameState& initial, SearchResult& result,
+    const Evaluator& eval, std::mutex& m, std::exception_ptr& WorkerException)
+{
+
+    std::mt19937 rng(opt.seed + threadId);
+	std::unique_lock<std::mutex> lock(m, std::defer_lock);
+    bool end = false;
+
+    try {
+        while (end != true)
+        {	
+            lock.lock();
+            
+            if (result.iterations >= opt.maxIterations || Clock::now() >= deadline)
+	    	{
+	    		end = true;
+	    		lock.unlock();
+	    		break;
+	    	}
+            tree[0].inFlight += 1;
+            int index = 0, depth = 0;
+            while (tree[index].state.winner() < 0 && depth < opt.maxDepth && Clock::now() < deadline)
+            {
+                if (!tree[index].expanded)
+                {
+                    tree[index].pending = tree[index].state.legalMoves();
+                    std::shuffle(tree[index].pending.begin(), tree[index].pending.end(), rng);
+                    std::stable_partition(tree[index].pending.begin(), tree[index].pending.end(), [](Move m) { return m.type != 'P'; });
+                    tree[index].expanded = true;
+                }
+
+                if (Clock::now() >= deadline)
+                {
+                    break;
+                }
+
+                if (!tree[index].pending.empty() && tree.size() < opt.maxNodes)
+                {
+                    auto move = tree[index].pending.back();
+                    tree[index].pending.pop_back();
+                    Node child;
+                    child.state = tree[index].state;
+                    child.state.play(move);
+                    child.incoming = move;
+                    child.parent = index;
+	    			child.inFlight = 1;
+                    const int next = static_cast<int>(tree.size());
+	    			
+                    tree.push_back(std::move(child));
+                    tree[index].children.push_back(next);
+                    index = next;
+                    ++depth;
+                    break;
+                }
+
+                if (tree[index].children.empty())
+                {
+                    break;
+                }
+
+                const double sign = tree[index].state.turn == initial.turn ? 1.0 : -1.0;
+                double best = -std::numeric_limits<double>::infinity();
+                int chosen = tree[index].children.front();
+                for (int children : tree[index].children)
+                {
+                    const auto& child = tree[children];
+                    double score = 0.0;
+                    if (child.visits == 0)
+                    {
+                        score = (child.inFlight == 0)
+                            ? std::numeric_limits<double>::infinity() : -static_cast<double>(child.inFlight) * 0.1;
+                    }
+                    else
+                    {
+                        score = sign * child.total / child.visits
+                            + opt.exploration * std::sqrt(std::log(static_cast<double>(tree[index].visits) + 1) / child.visits)
+                            - child.inFlight * 0.1;
+                    }
+
+                    if (score > best)
+                    {
+                        best = score;
+                        chosen = children;
+                    }
+                }
+
+                index = chosen;
+	    		tree[index].inFlight += 1;
+                ++depth;
+            }
+            auto rollout = tree[index].state;
+            lock.unlock();
+
+            for (int i = 0; i < opt.rolloutPlies && rollout.winner() < 0 && Clock::now() < deadline; ++i)
+            {
+                auto move = forwardMove(rollout);
+                if (rng() % 5 == 0)
+                {
+                    const auto moves = rollout.pawnMoves();
+                    move = moves[rng() % moves.size()];
+                }
+
+                rollout.play(move);
+            }
+
+            const double value = valueForRoot(rollout, initial.turn, eval);
+            lock.lock();
+            for (int n = index; n >= 0; n = tree[n].parent)
+            {
+                ++tree[n].visits;
+                tree[n].total += value;
+	    		tree[n].inFlight -= 1;
+            }
+            ++result.iterations;
+            lock.unlock();
+        }
+    }
+	catch (...) {
+        if (!lock.owns_lock())
+        {
+            lock.lock();
+        }
+		if (!WorkerException)
+            WorkerException = std::current_exception();
+        lock.unlock();
+	}
+}
+
 SearchResult search(const GameState& initial, const SearchOptions& opt, const Evaluator& eval)
 {
     if (opt.budgetMs <= 0 || opt.maxIterations < 0 || opt.rolloutPlies < 0 || opt.maxDepth <= 0 || opt.maxNodes < 1 || !std::isfinite(opt.exploration) || opt.exploration < 0 || !eval)
@@ -112,135 +237,48 @@ SearchResult search(const GameState& initial, const SearchOptions& opt, const Ev
     }
 
     const auto begin = Clock::now();
-    // Marge de 1 a 20 ms, calculee a environ 10% du budget. Les controles sont
-    // cooperatifs : un BFS, un evaluateur lent ou la planification OS peuvent deborder.
     const int margin = std::min(20, std::max(1, opt.budgetMs / 10));
     const auto deadline = begin + std::chrono::milliseconds(std::max(0, opt.budgetMs - margin));
+    std::mutex m;
+    std::exception_ptr WorkerException = nullptr;
+	std::vector<std::jthread> threads;
     SearchResult result;
-    // Preparer un coup legal avant toute exploration, y compris pour zero iteration.
     result.move = forwardMove(initial);
     auto first = initial;
     first.play(result.move);
 
-    // Le meilleur deplacement atteint deja l'arrivee : jouer sans construire d'arbre.
     if (first.winner() == initial.turn)
     {
         result.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
         return result;
     }
-
-    std::mt19937 rng(opt.seed);
+    
     std::vector<Node> tree;
-    // Reserver de la capacite evite les premieres reallocations, sans creer de noeuds.
-    // Le vector pourra encore grandir ; maxNodes limite sa taille logique.
+	threads.reserve(opt.Cores);
     tree.reserve(std::min<std::size_t>(opt.maxNodes, 4096));
     Node root;
     root.state = initial;
     tree.push_back(std::move(root));
-
-    while (result.iterations < opt.maxIterations && Clock::now() < deadline)
-    {
-        // Chaque iteration repart de la racine et descend dans l'arbre deja construit.
-        int index = 0, depth = 0;
-        while (tree[index].state.winner() < 0 && depth < opt.maxDepth && Clock::now() < deadline)
-        {
-            if (!tree[index].expanded)
-            {
-                tree[index].pending = tree[index].state.legalMoves();
-                // Melanger evite un ordre de murs systematiquement privilegie. La partition
-                // place les pions a la fin : pop_back() les developpera avant les murs.
-                std::shuffle(tree[index].pending.begin(), tree[index].pending.end(), rng);
-                std::stable_partition(tree[index].pending.begin(), tree[index].pending.end(), [](Move m) { return m.type != 'P'; });
-                tree[index].expanded = true;
-            }
-
-            if (Clock::now() >= deadline)
-            {
-                break;
-            }
-
-            if (!tree[index].pending.empty() && tree.size() < opt.maxNodes)
-            {
-                auto move = tree[index].pending.back();
-                tree[index].pending.pop_back();
-                // Copier le parent puis appliquer le coup laisse tous les autres noeuds intacts.
-                Node child;
-                child.state = tree[index].state;
-                child.state.play(move);
-                child.incoming = move;
-                child.parent = index;
-                const int next = static_cast<int>(tree.size());
-                // Ne conserver aucune reference vers tree a travers push_back() : une reallocation
-                // pourrait l'invalider. On retrouve le parent par son indice apres l'insertion.
-                tree.push_back(std::move(child));
-                tree[index].children.push_back(next);
-                index = next;
-                ++depth;
-                break;
-            }
-
-            if (tree[index].children.empty())
-            {
-                break;
-            }
-
-            // Selection adversariale : maximiser Q a notre tour, -Q au tour adverse.
-            // Sans cette inversion, la recherche supposerait un adversaire cooperatif.
-            const double sign = tree[index].state.turn == initial.turn ? 1.0 : -1.0;
-            double best = -std::numeric_limits<double>::infinity();
-            int chosen = tree[index].children.front();
-            for (int children : tree[index].children)
-            {
-                const auto& child = tree[children];
-                // UCT = exploitation (moyenne signee) + exploration (incertitude).
-                // Une branche sans visite recoit priorite pour ne pas rester inconnue.
-                const double score = child.visits == 0 ? std::numeric_limits<double>::infinity()
-                    : sign * child.total / child.visits
-                    + opt.exploration * std::sqrt(std::log(static_cast<double>(tree[index].visits) + 1) / child.visits);
-
-                if (score > best)
-                {
-                    best = score; chosen = children;
-                }
-            }
-
-            index = chosen;
-            ++depth;
+    if (opt.Cores > 1) {
+        for (int i = 0; i < opt.Cores; i++) {
+            threads.emplace_back(RunWorker, i, std::ref(tree), opt, std::cref(deadline),
+                std::cref(initial), std::ref(result), std::cref(eval),
+                std::ref(m), std::ref(WorkerException));
         }
 
-        // Simulation sur une copie locale : ne pas modifier la position du noeud stocke.
-        // Seuls des pions sont joues ici ; les murs sont explores par les noeuds de l'arbre.
-        auto rollout = tree[index].state;
-
-        for (int i = 0; i < opt.rolloutPlies && rollout.winner() < 0 && Clock::now() < deadline; ++i)
-        {
-            auto move = forwardMove(rollout);
-            // Environ une fois sur cinq, choisir un deplacement aleatoire pour diversifier
-            // les simulations ; sinon utiliser le chemin court de forwardMove().
-            if (rng() % 5 == 0)
-            {
-                const auto moves = rollout.pawnMoves();
-                move = moves[rng() % moves.size()];
-            }
-
-            rollout.play(move);
+        for (int i = 0; i < opt.Cores; i++) {
+            threads[i].join();
         }
 
-        // Si la simulation est tronquee, l'evaluateur estime le resultat. Chaque ancetre
-        // recoit la meme valeur car tous les W utilisent le point de vue de la racine.
-        const double value = valueForRoot(rollout, initial.turn, eval);
-        for (int n = index; n >= 0; n = tree[n].parent)
-        {
-            ++tree[n].visits;
-            tree[n].total += value;
-        }
-
-        ++result.iterations;
+        
+    }
+    else {
+		RunWorker(0, tree, opt, deadline, initial, result, eval, m, WorkerException);
     }
 
-    // Choix final : le plus visite, puis la meilleure moyenne en cas d'egalite.
-    // Pas de bonus UCT ici : l'exploration sert a chercher, pas a jouer le coup final.
-    // Sans enfant cree, le coup de secours prepare au debut est conserve.
+    if (WorkerException) {
+        std::rethrow_exception(WorkerException);
+    }
     int bestVisits = -1;
     double bestMean = -2;
     for (int c : tree[0].children)

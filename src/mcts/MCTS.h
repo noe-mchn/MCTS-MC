@@ -13,8 +13,7 @@ struct SearchOptions
 {
     // Budget demande par l'arbitre ; search() garde une petite marge pour rendre le coup.
     int budgetMs = 1000;
-
-    // Nombre maximal de cycles selection/expansion/simulation/retropropagation.
+	int Cores = 1;
     int maxIterations = 100000;
 
     // Nombre maximal de demi-coups simules apres la descente dans l'arbre.
