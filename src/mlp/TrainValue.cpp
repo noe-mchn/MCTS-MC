@@ -51,9 +51,18 @@ int main(int argc, char* argv[])
     using namespace quoridor;
     try
     {
+        // Le CSV historique reste compatible. L'autojeu utilise un autre schema
+        // et un reseau neuf : les poids HF12 ne sont pas compatibles avec 141 entrees.
+        const bool selfplay = argc>1 && std::string(argv[1])=="--selfplay";
+        if (selfplay)
+        {
+            --argc;
+            ++argv;
+        }
+
         if (argc < 3 || argc>4)
         {
-            throw std::invalid_argument("Usage: TrainValue dataset.csv NEW_model_directory [epochs=60]");
+            throw std::invalid_argument("Usage: TrainValue [--selfplay] dataset NEW_model_directory [epochs=60]");
         }
 
         const std::filesystem::path output=argv[2];
@@ -73,7 +82,7 @@ int main(int argc, char* argv[])
             }
         }
 
-        auto dataset=loadValueDataset(argv[1]);
+        auto dataset=selfplay ? loadSelfPlayDataset(argv[1]) : loadValueDataset(argv[1]);
         constexpr unsigned Seed=2026;
         std::mt19937 random(Seed);
         // Les doublons sont deja retires. Une partie entiere appartient a un seul
@@ -93,7 +102,7 @@ int main(int argc, char* argv[])
         }
 
         std::cout<<dataset.originalGames<<" games -> "<<dataset.games.size()<<" distinct; " <<trainGames<<'/'<<holdout<<'/'<<holdout<<" train/validation/test\n";
-        NeuralNetwork network({12,32,16,1},{Activation::Tanh,Activation::Tanh,Activation::Tanh},Loss::SquaredError,Seed);
+        NeuralNetwork network({selfplay ? 141u : 12u,selfplay ? 64u : 32u,16,1},{Activation::Tanh,Activation::Tanh,Activation::Tanh},Loss::SquaredError,Seed);
         auto best=network;
         double bestLoss=network.MeanLoss(validation);
         int bestEpoch=0;
@@ -131,7 +140,7 @@ int main(int argc, char* argv[])
         const auto trainMetrics=measure(train,predict), valMetrics=measure(validation,predict), testMetrics=measure(test,predict);
         const auto baseline=measure(test,[](const std::vector<double>& x) { return std::tanh(0.18*20*(x[1]-x[0])+0.03*10*(x[3]-x[4])); });
         std::ostringstream report;
-        report<<"HF12 absolute coordinates; topology 12-32-16-1, tanh, squared error\n"
+        report<<(selfplay ? "FULL141 absolute coordinates; topology 141-64-16-1, tanh, squared error\n" : "HF12 absolute coordinates; topology 12-32-16-1, tanh, squared error\n")
               <<"Seed="<<Seed<<" batch=64 learningRate=0.03 patience=12 maxEpochs="<<epochs<<" selectedEpoch="<<bestEpoch<<'\n'
               <<"Original games="<<dataset.originalGames<<" rows="<<dataset.originalRows<<" duplicate games removed="<<dataset.duplicateGames<<'\n'
               <<"Distinct games="<<dataset.games.size()<<" split="<<trainGames<<'/'<<holdout<<'/'<<holdout<<'\n';
@@ -146,10 +155,21 @@ int main(int argc, char* argv[])
         row("Test MLP",test.size(),testMetrics);
         row("Test distance heuristic",test.size(),baseline);
 
-        report<<"No wall positions. Outcome convention inferred from alternating labels and final winning move.\n"
+        if (selfplay)
+        {
+            report << "Full board replay validated by GameState. Only completed wins; interrupted games excluded.\n"
+                "Fresh weights; candidate never replaces the incumbent automatically.\n";
+        }
+
+        else
+        {
+            report << "No wall positions. Outcome convention inferred from alternating labels and final winning move.\n"
                 "Excluded inputs: game_id, turn, game_phase, all move/action/progress columns, label.\n"
                 "Sign accuracy is not a match win rate. Compare agents in matches before claiming improvement.\n"
                 "See data/README.txt for dataset provenance and SHA256.\n";
+        }
+
+        report<<"Source="<<std::filesystem::absolute(argv[1]).string()<<'\n';
 
         ValueModel(best).save(output);
         write(output/"training.txt",report.str()); write(output/"split.csv",splits.str()); write(output/"history.csv",history.str());

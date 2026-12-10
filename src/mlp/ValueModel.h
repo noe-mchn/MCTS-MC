@@ -23,10 +23,13 @@ using RawValueFeatures = std::array<double, 12>;
 // Cette fonction commune empeche un decalage entre l'entrainement et l'inference.
 std::vector<double> normalizeValueFeatures(const RawValueFeatures& raw);
 RawValueFeatures valueFeatures(const GameState& state);
+// 12 features historiques + joueur au trait + 64 bits H + 64 bits V.
+// Ce schema conserve les murs et la direction cible de chaque joueur.
+std::vector<double> fullValueFeatures(const GameState& state);
 
 // Adaptateur du MLP generique vers une valeur Quoridor, vue par le joueur au trait.
-// Les positions des murs sont resumees par les distances : modele volontairement
-// simplifie pour rester compatible avec les donnees Hugging Face disponibles.
+// HF12 resume les murs par les distances ; FULL141 conserve leurs emplacements.
+// Le schema est controle au chargement, sans casser les modeles HF historiques.
 class ValueModel
 {
 public:
@@ -38,5 +41,6 @@ public:
     double evaluate(const GameState& state) const;
 private:
     NeuralNetwork network;
+    bool fullBoard = false;
 };
 }
