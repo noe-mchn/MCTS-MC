@@ -15,7 +15,7 @@ Command parseCommand(const std::string& line)
     input >> word;
     Command command{};
     // init nbCores budget : ressources annoncees par l'arbitre. Le budget est
-    // exprime en millisecondes ; la recherche actuelle reste mono-thread.
+    // exprime en millisecondes ; main() transmet cores au nombre de travailleurs MCTS.
     // Le stockage int impose aussi sa propre limite aux valeurs numeriques acceptees.
     if (word == "init")
     {

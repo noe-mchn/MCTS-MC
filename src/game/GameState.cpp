@@ -16,15 +16,62 @@ bool inside(Position position)
 }
 
 // Lecture protegee d'un ancrage : hors de la grille 8x8, il n'y a pas de mur.
-// Le court-circuit de && evite de lire walls avec un indice invalide ; cela permet
+// Le court-circuit de && evite un decalage invalide (negatif ou >=64) ; cela permet
 // a connected() de tester aussi un ancrage voisin x-1 ou y-1 sur les bords.
-bool wallAt(const std::array<bool, 64>& walls, int x, int y)
+bool wallAt(std::uint64_t walls, int x, int y)
 {
-    return x >= 0 && x < 8 && y >= 0 && y < 8 && walls[y * 8 + x];
+    return x >= 0 && x < 8 && y >= 0 && y < 8 && (walls & (std::uint64_t{1} << (y * 8 + x))) != 0;
 }
 
 // Les quatre voisins orthogonaux, communs au parcours des chemins et aux pions.
 constexpr std::array<Position, 4> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+
+// Masques precalcules des deux ancrages pouvant bloquer chaque passage.
+// Le BFS teste des milliers de passages : une lecture + un ET binaire evite
+// deux calculs de decalage et leurs controles de bord a chaque voisin.
+constexpr auto horizontalPassages = []
+{
+    std::array<std::uint64_t, 72> masks{}; // 8 lignes de passages, 9 colonnes
+    for (int y = 0; y < 8; ++y)
+    {
+        for (int x = 0; x < 9; ++x)
+        {
+            if (x < 8)
+            {
+                masks[y * 9 + x] |= std::uint64_t{ 1 } << (y * 8 + x);
+            }
+
+            if (x > 0)
+            {
+                masks[y * 9 + x] |= std::uint64_t{ 1 } << (y * 8 + x - 1);
+            }
+        }
+    }
+
+    return masks;
+}();
+
+constexpr auto verticalPassages = []
+{
+    std::array<std::uint64_t, 72> masks{}; // 9 lignes, 8 colonnes de passages
+    for (int y = 0; y < 9; ++y)
+    {
+        for (int x = 0; x < 8; ++x)
+        {
+            if (y < 8)
+            {
+                masks[y * 8 + x] |= std::uint64_t{ 1 } << (y * 8 + x);
+            }
+
+            if (y > 0)
+            {
+                masks[y * 8 + x] |= std::uint64_t{ 1 } << ((y - 1) * 8 + x);
+            }
+        }
+    }
+
+    return masks;
+}();
 
 // Ajoute un vecteur de direction a une position ; les limites sont verifiees ensuite.
 Position plus(Position a, Position b) 
@@ -64,13 +111,13 @@ bool GameState::connected(Position a, Position b) const
     if (a.x == b.x)
     {
         const int y = std::min(a.y, b.y);
-        return !wallAt(horizontal, a.x, y) && !wallAt(horizontal, a.x-1, y);
+        return (horizontal & horizontalPassages[y * 9 + a.x]) == 0;
     }
 
     // Mouvement horizontal : meme principe avec les deux ancrages verticaux possibles.
     // min() rend le resultat identique dans les deux sens de parcours.
     const int x = std::min(a.x, b.x);
-    return !wallAt(vertical, x, a.y) && !wallAt(vertical, x, a.y-1);
+    return (vertical & verticalPassages[a.y * 8 + x]) == 0;
 }
 
 // Parcours en largeur (BFS) : toutes les aretes valent un passage. La premiere
@@ -127,9 +174,9 @@ int GameState::distanceToGoal(int player) const
 
 // Examine les quatre directions depuis le pion au trait. Un adversaire adjacent
 // se saute si la case derriere est accessible ; sinon on examine ses deux cotes.
-std::vector<Move> GameState::pawnMoves() const
+PawnMoveList GameState::pawnMoves() const
 {
-    std::vector<Move> result;
+    PawnMoveList result;
     if (winner() >= 0)
     {
         return result;
@@ -206,7 +253,8 @@ bool GameState::isLegal(Move m) const
 
     const int index = m.y * 8 + m.x;
     // Au meme ancrage : un mur identique ferait doublon, l'autre orientation le croiserait.
-    if (horizontal[index] || vertical[index])
+    const auto mask = std::uint64_t{1} << index;
+    if (((horizontal | vertical) & mask) != 0)
     {
         return false;
     }
@@ -226,15 +274,20 @@ bool GameState::isLegal(Move m) const
     // Tester le mur sur une copie protege l'etat courant. Les deux joueurs doivent
     // conserver au moins un chemin ; cette regle interdit de fermer completement une zone.
     GameState trial = *this;
-    (m.type == 'H' ? trial.horizontal : trial.vertical)[index] = true;
+    (m.type == 'H' ? trial.horizontal : trial.vertical) |= mask;
     return trial.distanceToGoal(0) >= 0 && trial.distanceToGoal(1) >= 0;
 }
 
 // Enumere les pions puis les 128 candidats murs (2 orientations x 8 x 8).
 // Le filtrage isLegal() est complet, mais ses BFS representent un cout de recherche.
-std::vector<Move> GameState::legalMoves() const
+LegalMoveList GameState::legalMoves() const
 {
-    auto result = pawnMoves();
+    LegalMoveList result;
+    for (auto move : pawnMoves())
+    {
+        result.push_back(move);
+    }
+
     if (winner() >= 0 || wallsLeft[turn] <= 0)
     {
         return result;
@@ -258,13 +311,22 @@ std::vector<Move> GameState::legalMoves() const
 }
 
 // Point d'entree sur pour modifier un etat : ne jamais accepter un coup externe
-// sans validation. Dans cette version, meme un coup genere legalement est revalide.
+// sans validation. Les coups internes deja generes utilisent applyLegalMove().
 void GameState::play(Move m)
 {
     if (!isLegal(m))
     {
         throw std::invalid_argument("Illegal move");
     }
+
+    applyLegalMove(m);
+}
+
+// L'appelant garantit la legalite. On conserve une verification complete en Debug
+// pour detecter une erreur du MCTS, mais pas dans la boucle rapide Release.
+void GameState::applyLegalMove(Move m)
+{
+    assert(isLegal(m));
 
     if (m.type == 'P')
     {
@@ -273,7 +335,7 @@ void GameState::play(Move m)
 
     else
     {
-        (m.type == 'H' ? horizontal : vertical)[m.y * 8 + m.x] = true;
+        (m.type == 'H' ? horizontal : vertical) |= std::uint64_t{1} << (m.y * 8 + m.x);
         --wallsLeft[turn];
     }
 

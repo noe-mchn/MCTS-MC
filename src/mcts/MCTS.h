@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace quoridor
 {
@@ -13,7 +14,9 @@ struct SearchOptions
 {
     // Budget demande par l'arbitre ; search() garde une petite marge pour rendre le coup.
     int budgetMs = 1000;
-	int Cores = 1;
+    // Nombre de travailleurs, entre 1 et 255 comme dans le protocole.
+    int Cores = 1;
+    // Nombre maximal de simulations LANCEES pour cet appel, toutes threads confondues.
     int maxIterations = 100000;
 
     // Nombre maximal de demi-coups simules apres la descente dans l'arbre.
@@ -28,31 +31,64 @@ struct SearchOptions
     // Coefficient UCT : augmenter sa valeur encourage les branches peu visitees.
     double exploration = 1.4142135623730951;
 
-    // Graine des tirages ; reproductible a iterations fixes, pas necessairement a temps fixe.
+    // Reproductible a iterations fixes avec un seul travailleur et le meme arbre.
+    // En multithread, l'ordre de planification peut modifier les choix.
     std::uint32_t seed = 42;
 };
 
-// Coup retenu et mesures de cette recherche ; ne contient pas l'arbre.
-// Un gain immediat peut donner zero iteration et zero noeud.
+// Coup retenu et mesures de cet appel. iterations ne compte que les nouvelles
+// simulations ; nodes compte aussi les noeuds conserves du tour precedent.
 struct SearchResult
 {
     Move move;
     int iterations = 0;
     std::size_t nodes = 0;
     double elapsedMs = 0;
+    std::size_t reusedNodes = 0;
+    std::uint64_t reusedVisits = 0;
 };
 
 // Contrat : evaluer du point de vue du joueur AU TRAIT, idealement dans [-1,+1].
 // Une valeur positive est favorable. Une heuristique ou un MLP entraine peut
 // remplir ce role ; la recherche traite les positions terminales separement.
+// Cette fonction est appelee en parallele : pas de mutation partagee non protegee.
 using Evaluator = std::function<double(const GameState&)>;
 
 // Heuristique par defaut : avantage de distance et de stock de murs, comprime par tanh.
 double distanceEvaluation(const GameState& state);
 
-// MCTS UCT mono-thread, sans modifier initial, sur un plateau legal non terminal.
-// Construit un nouvel arbre a chaque appel puis le libere au retour. Le resultat
-// reste une estimation : il n'y a pas ici de statut de preuve MCTS-Solver.
-// Leve une exception si les options sont invalides ou si l'evaluateur echoue.
+// Moteur persistant : garder une instance par partie pour reutiliser l'arbre.
+// Ses travailleurs sont internes ; ne pas appeler search/advance/reset en parallele
+// sur la meme instance. L'evaluateur est fixe pendant sa vie : si ses poids changent,
+// appeler reset() pour ne pas melanger les anciennes et nouvelles statistiques.
+class MCTS
+{
+public:
+    explicit MCTS(Evaluator evaluator = distanceEvaluation);
+    ~MCTS();
+    MCTS(const MCTS&) = delete;
+    MCTS& operator=(const MCTS&) = delete;
+
+    // Recherche sans modifier state ; attend tous les travailleurs avant de revenir
+    // ou de relancer une exception. Il s'agit d'estimations, pas de MCTS-Solver.
+    SearchResult search(const GameState& state, const SearchOptions& options = {});
+
+    // Apres CHAQUE coup reel (nous ou adversaire), promouvoir son enfant s'il existe
+    // et si son plateau correspond exactement a resultingState. Sinon repartir
+    // de cet etat. Appeler seulement apres validation/application du coup externe.
+    void advance(Move move, const GameState& resultingState);
+
+    // Nouvelle partie/evaluateur modifie : oublier les statistiques et les branches.
+    void reset();
+
+private:
+    // Cache les details de stockage dans le .cpp et garde une interface legere.
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+// Compatibilite avec l'ancienne API : recherche ponctuelle sans conservation.
+// Pour reutiliser l'arbre, utiliser MCTS::search() et MCTS::advance().
 SearchResult search(const GameState& state, const SearchOptions& options = {}, const Evaluator& evaluator = distanceEvaluation);
+
 }

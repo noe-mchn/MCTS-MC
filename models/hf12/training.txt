@@ -1,0 +1,12 @@
+HF12 absolute coordinates; topology 12-32-16-1, tanh, squared error
+Seed=2026 batch=64 learningRate=0.03 patience=12 maxEpochs=60 selectedEpoch=20
+Original games=499 rows=34365 duplicate games removed=282
+Distinct games=217 split=173/22/22
+Train rows=13108 MSE=0.5791 signAccuracy=0.767241
+Validation rows=1722 MSE=0.631477 signAccuracy=0.71777
+Test MLP rows=1565 MSE=0.564113 signAccuracy=0.777636
+Test distance heuristic rows=1565 MSE=0.697313 signAccuracy=0.765495
+No wall positions. Outcome convention inferred from alternating labels and final winning move.
+Excluded inputs: game_id, turn, game_phase, all move/action/progress columns, label.
+Sign accuracy is not a match win rate. Compare agents in matches before claiming improvement.
+See data/README.txt for dataset provenance and SHA256.

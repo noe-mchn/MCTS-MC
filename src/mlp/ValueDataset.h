@@ -1,0 +1,26 @@
+#pragma once
+#include "NeuralNetwork.h"
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace quoridor
+{
+
+struct ValueGame
+{
+    std::string id;
+    std::vector<TrainingSample> samples;
+};
+
+struct ValueDataset
+{
+    std::vector<ValueGame> games;
+    std::size_t originalGames=0, originalRows=0, duplicateGames=0;
+};
+
+// Lit le CSV HF, controle les features et la coherence des resultats, puis retire
+// les parties ayant la meme sequence d'entrees/cibles avant de separer les groupes.
+ValueDataset loadValueDataset(const std::filesystem::path& csv);
+
+}
