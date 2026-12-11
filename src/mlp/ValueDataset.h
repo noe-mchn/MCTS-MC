@@ -22,5 +22,7 @@ struct ValueDataset
 // Lit le CSV HF, controle les features et la coherence des resultats, puis retire
 // les parties ayant la meme sequence d'entrees/cibles avant de separer les groupes.
 ValueDataset loadValueDataset(const std::filesystem::path& csv);
-
+// Rejoue chaque trajectoire legale depuis le plateau initial. Seules les vraies
+// victoires sont presentes : une partie interrompue n'est pas une cible de defaite.
+ValueDataset loadSelfPlayDataset(const std::filesystem::path& path);
 }

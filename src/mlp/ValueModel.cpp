@@ -12,6 +12,7 @@ namespace
 {
 // A changer si l'ordre, les unites, la perspective ou la normalisation changent.
 constexpr const char* Schema = "QUORIDOR_VALUE_HF12_ABSOLUTE_V1";
+constexpr const char* FullSchema = "QUORIDOR_VALUE_FULL141_ABSOLUTE_V1";
 constexpr std::array<double, 12> Scales{{20,20,20,10,10,10,8,8,8,8,8,8}};
 }
 
@@ -78,12 +79,31 @@ RawValueFeatures valueFeatures(const GameState& state)
              static_cast<double>(std::abs(q.x-4)+std::abs(q.y-4))}};
 }
 
+std::vector<double> fullValueFeatures(const GameState& state)
+{
+    auto features = normalizeValueFeatures(valueFeatures(state));
+    features.reserve(141);
+    features.push_back(static_cast<double>(state.turn));
+    for (int bit = 0; bit < 64; ++bit)
+    {
+        features.push_back(static_cast<double>((state.horizontal >> bit) & 1));
+    }
+
+    for (int bit = 0; bit < 64; ++bit)
+    {
+        features.push_back(static_cast<double>((state.vertical >> bit) & 1));
+    }
+
+    return features;
+}
+
 ValueModel::ValueModel(NeuralNetwork valueNetwork) : network(std::move(valueNetwork))
 {
     const auto topology=network.Topology();
-    if (topology.front() != 12 || topology.back() != 1 || network.Activations().back() != Activation::Tanh || network.LossFunction() != Loss::SquaredError)
+    fullBoard = topology.front() == 141;
+    if ((!fullBoard && topology.front() != 12) || topology.back() != 1 || network.Activations().back() != Activation::Tanh || network.LossFunction() != Loss::SquaredError)
     {
-        throw std::invalid_argument("Expected a 12-input, 1-tanh-output value network");
+        throw std::invalid_argument("Expected 12 or 141 inputs and one tanh value output");
     }
 }
 
@@ -91,12 +111,18 @@ ValueModel ValueModel::load(const std::filesystem::path& directory)
 {
     std::ifstream metadata(directory / "value.meta");
     std::string schema, extra;
-    if (!(metadata >> schema) || schema != Schema || (metadata >> extra))
+    if (!(metadata >> schema) || (schema != Schema && schema != FullSchema) || (metadata >> extra))
     {
-        throw std::runtime_error("Missing/incompatible value.meta (HF12 encoding required)");
+        throw std::runtime_error("Missing/incompatible value.meta (HF12 or FULL141 required)");
     }
 
-    return ValueModel(NeuralNetwork::Load(directory / "network.nn"));
+    ValueModel result(NeuralNetwork::Load(directory / "network.nn"));
+    if (result.fullBoard != (schema == FullSchema))
+    {
+        throw std::runtime_error("Model schema and input count disagree");
+    }
+
+    return result;
 }
 
 // Le dossier doit etre nouveau : ne pas ecraser silencieusement un modele valide.
@@ -110,7 +136,7 @@ void ValueModel::save(const std::filesystem::path& directory) const
     std::filesystem::create_directories(directory);
     network.Save(directory / "network.nn");
     std::ofstream metadata(directory / "value.meta");
-    metadata << Schema << '\n';
+    metadata << (fullBoard ? FullSchema : Schema) << '\n';
     metadata.close();
     if (!metadata)
     {
@@ -126,7 +152,7 @@ double ValueModel::evaluate(const GameState& state) const
         return state.winner() == state.turn ? 1.0 : -1.0;
     }
 
-    const auto prediction=network.Predict(normalizeValueFeatures(valueFeatures(state)));
+    const auto prediction=network.Predict(fullBoard ? fullValueFeatures(state) : normalizeValueFeatures(valueFeatures(state)));
     if (!std::isfinite(prediction[0]))
     {
         throw std::runtime_error("Non-finite network prediction");

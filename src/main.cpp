@@ -64,7 +64,7 @@ int main(int argc, char* argv[])
             // buffers sont locaux ; tous les threads peuvent lire les memes poids.
             auto model = std::make_shared<const ValueModel>(ValueModel::load(modelPath));
             evaluator = [model](const GameState& position) { return model->evaluate(position); };
-            std::cerr << "Evaluator: MLP HF12 (" << modelPath << ")\n";
+            std::cerr << "Evaluator: MLP (" << modelPath << ")\n";
         }
 
         else std::cerr << "Evaluator: distance heuristic\n";
