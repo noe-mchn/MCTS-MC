@@ -93,6 +93,15 @@ private:
 using PawnMoveList = MoveList<8>;
 using LegalMoveList = MoveList<136>;
 
+// Ancrages qui couperaient au moins un passage d'un plus court chemin temoin.
+// Un mur qui l'epargne laisse la distance inchangee, puisque ajouter un mur
+// ne peut jamais raccourcir un chemin. Valable uniquement pour l'etat analyse.
+struct GoalPath
+{
+    int distance = -1;
+    std::uint64_t horizontal = 0, vertical = 0;
+};
+
 // Etat complet d'une position, sans historique des coups ni gestion des repetitions.
 // Chaque noeud MCTS en conserve une copie pour explorer sans modifier la vraie partie.
 // Les fonctions supposent un etat coherent (turn vaut 0 ou 1, pions et murs valides).
@@ -122,6 +131,11 @@ struct GameState
     // Cette distance sert a verifier les murs et a guider l'IA, pas a predire exactement
     // le nombre de coups restants (les sauts et les futurs murs peuvent le changer).
     int distanceToGoal(int player) const;
+    GoalPath goalPath(int player) const;
+
+    // Teste un mur et calcule son gain net pour le joueur au trait. Les deux
+    // chemins doivent provenir de cet etat, indexes par joueur absolu.
+    bool wallGain(Move wall, const std::array<GoalPath,2>& paths, int& gain) const;
 
     // Genere les deplacements legaux du joueur au trait, sauts et diagonales compris.
     PawnMoveList pawnMoves() const;
@@ -143,6 +157,9 @@ struct GameState
 
     // Comparaison exacte, sans hash : permet de verifier la racine reutilisee.
     bool operator==(const GameState&) const = default;
+private:
+    int findPath(int player, GoalPath* path) const;
+    bool availableAnchor(Move wall) const;
 };
 
 }
