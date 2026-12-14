@@ -71,9 +71,9 @@ int main(int argc, char* argv[])
         }
 
         std::filesystem::create_directories(output);
-        std::ofstream results(output/"matches.csv"), records(output/"games.qgames"), positions(output/"positions.csv"), manifest(output/"settings.txt");
+        std::ofstream results(output/"matches.csv"), records(output/"games.qgames"), positions(output/"positions.csv"), manifest(output/"settings.txt"), timings(output/"timings.csv");
 
-        for (auto file : { &results,&records,&positions,&manifest })
+        for (auto file : { &results,&records,&positions,&manifest,&timings })
         {
             file->exceptions(std::ios::badbit | std::ios::failbit);
         }
@@ -97,6 +97,7 @@ int main(int argc, char* argv[])
         results<<"game,pair,a_color,winner_agent,status,plies,overtime_a,overtime_b,max_ms_a,max_ms_b\n";
         records<<"QUORIDOR_SELFPLAY_V1\n";
         positions<<"game,ply,turn,p0x,p0y,p1x,p1y,walls0,walls1,horizontal,vertical,label,status\n";
+        timings << "game,ply,agent,elapsed_ms,budget_ms,iterations\n";
         int winsA=0,winsB=0,repeated=0,truncated=0,errors=0;
         long long overA=0,overB=0;
         for (int game=0;game<games;++game)
@@ -130,6 +131,7 @@ int main(int argc, char* argv[])
                     const auto result=(state.turn==0 ? player0 : player1).search(state,options);
                     const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
                     maxMs[agent]=std::max(maxMs[agent],ms);
+                    timings << game << ',' << moves.size() << ',' << (agent==0 ? 'A' : 'B') << ',' << ms << ',' << budget << ',' << result.iterations << '\n';
                     if (ms > budget)
                     {
                         ++overtime[agent];
@@ -239,7 +241,7 @@ int main(int argc, char* argv[])
                <<"\nUnfinished games are not wins/losses and are excluded from training.\n"
                <<"No automatic model promotion. Assess completed results, unresolved games and timing together.\n";
 
-        summary.close(); results.close(); records.close(); positions.close(); manifest.close();
+        summary.close(); results.close(); records.close(); positions.close(); manifest.close(); timings.close();
         return errors ? 2 : 0;
     }
 

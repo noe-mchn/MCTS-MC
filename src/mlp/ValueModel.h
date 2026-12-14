@@ -36,6 +36,9 @@ public:
     explicit ValueModel(NeuralNetwork network);
     static ValueModel load(const std::filesystem::path& directory);
     void save(const std::filesystem::path& directory) const;
+    // Copie independante pour l'apprentissage hors partie : jamais de poids
+    // modifiables exposes aux travailleurs qui utilisent ce modele en inference.
+    NeuralNetwork trainingCopy() const { return network; }
     // Lecture seule : Predict utilise des temporaires locaux. Une meme instance
     // const peut donc etre partagee entre les travailleurs, sans entrainement concurrent.
     double evaluate(const GameState& state) const;
