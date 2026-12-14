@@ -125,6 +125,19 @@ bool GameState::connected(Position a, Position b) const
 // sont ignores pour verifier l'existence d'un chemin independamment des blocages temporaires.
 int GameState::distanceToGoal(int player) const
 {
+    return findPath(player, nullptr);
+}
+
+GoalPath GameState::goalPath(int player) const
+{
+    GoalPath path;
+    path.distance = findPath(player, &path);
+    return path;
+}
+
+int GameState::findPath(int player, GoalPath* path) const
+{
+    std::array<int,81> parent;
     if (player < 0 || player > 1 || !inside(pawns[player]))
     {
         throw std::invalid_argument("Invalid player/position");
@@ -146,6 +159,27 @@ int GameState::distanceToGoal(int player) const
         const int d = distance[p.y * 9 + p.x];
         if (p.y == goal)
         {
+            // Le BFS ordinaire n'a pas besoin de reconstruire la trajectoire.
+            if (path)
+            {
+                int cell = p.y*9+p.x;
+                while (distance[cell] > 0)
+                {
+                    const int previous = parent[cell];
+                    const int low = std::min(cell,previous);
+                    if (cell / 9 == previous / 9)
+                    {
+                        path->vertical |= verticalPassages[(low / 9) * 8 + low % 9];
+                    }
+
+                    else
+                    {
+                        path->horizontal |= horizontalPassages[low];
+                    }
+
+                    cell = previous;
+                }
+            }
             return d;
         }
 
@@ -165,6 +199,11 @@ int GameState::distanceToGoal(int player) const
 
             // Marquer la case avant de l'enfiler evite que plusieurs voisins l'ajoutent encore.
             nd = d + 1;
+            if (path)
+            {
+                parent[next.y * 9 + next.x] = p.y * 9 + p.x;
+            }
+
             queue[tail++] = next;
         }
     }
@@ -246,6 +285,19 @@ bool GameState::isLegal(Move m) const
         return std::find(moves.begin(), moves.end(), m) != moves.end();
     }
 
+    if (!availableAnchor(m))
+    {
+        return false;
+    }
+
+    GameState trial = *this;
+    (m.type == 'H' ? trial.horizontal : trial.vertical) |= std::uint64_t{1} << (8*m.y+m.x);
+    return trial.distanceToGoal(0) >= 0 && trial.distanceToGoal(1) >= 0;
+}
+
+// Geometrie commune au validateur complet et au classement des murs du MCTS.
+bool GameState::availableAnchor(Move m) const
+{
     if ((m.type != 'H' && m.type != 'V') || m.x < 0 || m.x >= 8 || m.y < 0 || m.y >= 8 || wallsLeft[turn] <= 0)
     {
         return false;
@@ -271,11 +323,44 @@ bool GameState::isLegal(Move m) const
         return false;
     }
 
-    // Tester le mur sur une copie protege l'etat courant. Les deux joueurs doivent
-    // conserver au moins un chemin ; cette regle interdit de fermer completement une zone.
+    return true;
+}
+
+bool GameState::wallGain(Move m, const std::array<GoalPath,2>& paths, int& gain) const
+{
+    if (winner() >= 0 || !availableAnchor(m))
+    {
+        return false;
+    }
+
+    const auto mask = std::uint64_t{1} << (8*m.y+m.x);
     GameState trial = *this;
     (m.type == 'H' ? trial.horizontal : trial.vertical) |= mask;
-    return trial.distanceToGoal(0) >= 0 && trial.distanceToGoal(1) >= 0;
+    int added[2]{};
+    for (int p=0; p<2; ++p)
+    {
+        const auto& path = paths[p];
+        if (path.distance < 0)
+        {
+            return false;
+        }
+
+        if (((m.type == 'H' ? path.horizontal : path.vertical) & mask) == 0)
+        {
+            continue;
+        }
+
+        const int distance = trial.distanceToGoal(p);
+        if (distance < 0)
+        {
+            return false;
+        }
+
+        added[p] = distance - path.distance;
+    }
+
+    gain = added[1-turn] - added[turn];
+    return true;
 }
 
 // Enumere les pions puis les 128 candidats murs (2 orientations x 8 x 8).

@@ -42,6 +42,7 @@ ValueDataset loadSelfPlayDataset(const std::filesystem::path& path)
             GameState state;
             ValueGame game{id,{}};
             std::ostringstream signature;
+            signature << winner << ' ' << plies;
             for (int ply=0; ply<plies; ++ply)
             {
                 Move move;
@@ -52,7 +53,7 @@ ValueDataset loadSelfPlayDataset(const std::filesystem::path& path)
 
                 game.samples.push_back({fullValueFeatures(state),{state.turn==winner ? 1.0 : -1.0}});
                 state.play(move);
-                signature<<move.type<<','<<move.x<<','<<move.y<<';';
+                signature << ' ' << move.type << ' ' << move.x << ' ' << move.y;
             }
 
             if ((record >> extra) || state.winner() != winner)
@@ -60,6 +61,7 @@ ValueDataset loadSelfPlayDataset(const std::filesystem::path& path)
                 throw std::runtime_error("Final winner mismatch");
             }
 
+            game.trajectory = signature.str();
             ++result.originalGames;
             result.originalRows+=game.samples.size();
             if (trajectories.insert(signature.str()).second)
@@ -84,11 +86,30 @@ ValueDataset loadSelfPlayDataset(const std::filesystem::path& path)
         throw std::runtime_error("Selfplay read failed");
     }
 
-    if (result.games.size() < 10)
-    {
-        throw std::runtime_error("Need at least 10 distinct completed games; generate more matches");
-    }
-
     return result;
 }
-}
+
+// Fusion globale : deux fichiers peuvent reutiliser les memes IDs locaux et
+// contenir des parties communes. Une trajectoire n'a qu'un poids dans le dataset.
+ValueDataset loadSelfPlayDatasets(const std::vector<std::filesystem::path>& paths)
+{
+    ValueDataset merged;
+    std::set<std::string> seen;
+    for (std::size_t source=0; source<paths.size(); ++source)
+    {
+        auto data=loadSelfPlayDataset(paths[source]);
+        merged.originalGames+=data.originalGames;
+        merged.originalRows+=data.originalRows;
+        merged.duplicateGames+=data.duplicateGames;
+        for (auto& game:data.games)
+        {
+            if (seen.insert(game.trajectory).second)
+            {
+                game.id=std::to_string(source)+"_"+game.id;
+                merged.games.push_back(std::move(game));
+            }
+            else ++merged.duplicateGames;
+        }
+    }
+    return merged;
+}}
