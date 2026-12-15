@@ -1,0 +1,10 @@
+A=models\full141-v1
+B=models\full141-v1
+games=100
+budget_ms=1000
+threads=4
+seed=123000
+max_plies=100
+iterations=100000
+opening_plies=4
+In-process matches; no process/protocol isolation. Overtime is recorded, not forfeited.

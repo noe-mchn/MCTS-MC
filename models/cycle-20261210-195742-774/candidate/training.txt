@@ -1,0 +1,11 @@
+FULL141 absolute coordinates; topology 141-64-16-1, tanh, squared error
+Seed=2026 batch=64 learningRate=0.03 patience=12 maxEpochs=100 selectedEpoch=16
+Original games=96 rows=7295 duplicate games removed=0
+Distinct games=96 split=76/10/10
+Train rows=5874 MSE=0.569173 signAccuracy=0.784474
+Validation rows=770 MSE=0.501324 signAccuracy=0.815584
+Test MLP rows=651 MSE=0.666115 signAccuracy=0.715822
+Test distance heuristic rows=651 MSE=0.51685 signAccuracy=0.788018
+Full board replay validated by GameState. Only completed wins; interrupted games excluded.
+Fresh weights; candidate never replaces the incumbent automatically.
+Source=C:\Users\theol\Documents\GitHub\MCTS-MC\runs\cycle-20261210-195742-774\generation\games.qgames

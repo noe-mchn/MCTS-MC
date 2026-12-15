@@ -1,0 +1,5 @@
+A wins=59 B wins=37 repetition=1 max_plies=3 errors=0
+A wins / all games=0.59
+Overtime moves A=0 B=0
+Unfinished games are not wins/losses and are excluded from training.
+No automatic model promotion. Assess completed results, unresolved games and timing together.
