@@ -34,6 +34,10 @@ struct SearchOptions
     // Reproductible a iterations fixes avec un seul travailleur et le meme arbre.
     // En multithread, l'ordre de planification peut modifier les choix.
     std::uint32_t seed = 42;
+    // Mode temoin d'Arena, sans preuves et avec la marge historique de MG 5.0.
+    bool referenceMode = false;
+    // Desactiver pour mesurer les murs avec le meme Solver et le meme delai.
+    bool strategicWalls = true;
 };
 
 // Coup retenu et mesures de cet appel. iterations ne compte que les nouvelles
@@ -46,6 +50,9 @@ struct SearchResult
     double elapsedMs = 0;
     std::size_t reusedNodes = 0;
     std::uint64_t reusedVisits = 0;
+    // Identifiant absolu du gagnant demontre, ou -1 si la recherche ne sait pas.
+    int provenWinner = -1;
+    int reserveMs = 0;
 };
 
 // Contrat : evaluer du point de vue du joueur AU TRAIT, idealement dans [-1,+1].
@@ -70,7 +77,7 @@ public:
     MCTS& operator=(const MCTS&) = delete;
 
     // Recherche sans modifier state ; attend tous les travailleurs avant de revenir
-    // ou de relancer une exception. Il s'agit d'estimations, pas de MCTS-Solver.
+    // ou de relancer une exception. Seul provenWinner signale une preuve.
     SearchResult search(const GameState& state, const SearchOptions& options = {});
 
     // Apres CHAQUE coup reel (nous ou adversaire), promouvoir son enfant s'il existe
