@@ -129,7 +129,10 @@ int main(int argc, char* argv[])
                 std::cout << formatMove(result.move) << std::endl;
                 // Envoyer d'abord la reponse ; la promotion du cache ne retarde pas stdout.
                 engine.advance(result.move, state);
-                std::cerr << "MCTS iterations=" << result.iterations << " nodes=" << result.nodes << " reusedNodes=" << result.reusedNodes << " reusedVisits=" << result.reusedVisits << " ms=" << result.elapsedMs << '\n';
+                std::cerr << "MCTS iterations=" << result.iterations << " nodes=" << result.nodes
+                          << " reusedNodes=" << result.reusedNodes << " reusedVisits=" << result.reusedVisits
+                          << " reserveMs=" << result.reserveMs << " provenWinner=" << result.provenWinner
+                          << " ms=" << result.elapsedMs << '\n';
                 ++options.seed;
             }
         }

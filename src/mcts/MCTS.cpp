@@ -19,6 +19,16 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
+// Conserver la menace detectee pendant le classement evite de regenerer
+// les sauts du pion lors de la creation de chaque enfant du Solver.
+struct Pending
+{
+    char type;
+    std::uint8_t x, y;
+    bool danger;
+    Move move() const { return {type,x,y}; }
+};
+
 // Aucun vector par noeud : les enfants sont une liste chainee d'INDICES dans
 // tree. Les coups non developpes occupent une tranche de l'arene commune moves.
 // Les indices restent valides quand les vecteurs se reallouent ; aucune reference
@@ -39,6 +49,8 @@ struct Node
     std::uint16_t childCount = 0;
     std::array<Position,2> previous{{{-1,-1},{-1,-1}}};
     bool reversal = false;
+    int provenWinner = -1;
+    std::uint16_t refuted = 0;
 };
 
 // Synchronisation d'UN appel a search(). Les reservations sont distinctes des
@@ -117,7 +129,7 @@ bool canFinish(const GameState& s)
 // Une simulation teste quelques ancrages sur le chemin adverse. Un mur
 // eloigne peut etre utile, notamment pour prolonger une barriere deja posee.
 // Limiter le nombre d'essais laisse du temps pour d'autres branches de l'arbre.
-Move simulationMove(const GameState& s, Position previous, bool afterWall, std::mt19937& rng, Clock::time_point deadline)
+Move simulationMove(const GameState& s, Position previous, bool afterWall, std::mt19937& rng, Clock::time_point deadline, bool strategic)
 {
     const auto pawns = s.pawnMoves();
     for (auto m : pawns)
@@ -134,7 +146,9 @@ Move simulationMove(const GameState& s, Position previous, bool afterWall, std::
     {
         const std::array<GoalPath,2> paths{s.goalPath(0),s.goalPath(1)};
         auto h = paths[other].horizontal, v = paths[other].vertical;
-        int best = urgent ? 0 : 1;
+        // Garder les deux derniers murs pour une menace ou un detour fort.
+        // L'arbre reste libre de tester tous les murs, meme a gain nul.
+        int best = urgent ? 0 : (strategic && s.wallsLeft[s.turn]<=2 ? 2 : 1);
         Move wall;
         for (int i=0; i<6 && (h || v) && Clock::now()<deadline; ++i)
         {
@@ -220,9 +234,93 @@ struct MCTS::Impl
 {
     Evaluator evaluator;
     std::vector<Node> tree;
-    std::vector<Move> moves;
+    std::vector<Pending> moves;
+    bool strategic = false;
+    std::array<int,128> wallScores{};
+
+    // Une case par ancrage et orientation. Les pions ne sont jamais indexes.
+    static int slot(Move m) { return (m.type=='V' ? 64 : 0) + m.y*8 + m.x; }
+
+    // A la racine uniquement, essayer un second barrage apres une reponse
+    // rapide du pion. On ne connait pas la vraie reponse (contre-mur possible),
+    // donc le bonus reste borne et ne participe jamais aux preuves.
+    void planWalls(const GameState& s, Clock::time_point limit)
+    {
+        wallScores.fill(0);
+        const int me=s.turn, enemy=1-me;
+        if (!s.wallsLeft[me] || Clock::now()>=limit) return;
+        const std::array<GoalPath,2> paths{s.goalPath(0),s.goalPath(1)};
+        for (char type : {'H','V'})
+        {
+            // Un mur hors du chemin choisi ne peut pas allonger ce chemin.
+            auto mask=type=='H' ? paths[enemy].horizontal : paths[enemy].vertical;
+            while (mask && Clock::now()<limit)
+            {
+                const int bit=std::countr_zero(mask);
+                mask &= mask-1;
+                const Move m{type,bit%8,bit/8};
+                int gain;
+                if (!s.wallGain(m,paths,gain)) continue;
+                int& score=wallScores[slot(m)];
+                score=std::clamp(gain,-3,4);
+                if (s.wallsLeft[me]<2 || gain<0 || gain>=4) continue;
+                auto next=s;
+                next.applyLegalMove(m);
+                const auto replies=next.pawnMoves();
+                if (replies.empty() || canFinish(next)) continue;
+                next.applyLegalMove(forwardMove(next,replies));
+                const std::array<GoalPath,2> after{next.goalPath(0),next.goalPath(1)};
+                int best=0;
+                for (char second : {'H','V'})
+                {
+                    auto cuts=second=='H' ? after[enemy].horizontal : after[enemy].vertical;
+                    while (cuts && Clock::now()<limit)
+                    {
+                        const int j=std::countr_zero(cuts);
+                        cuts &= cuts-1;
+                        int extra;
+                        if (next.wallGain({second,j%8,j/8},after,extra))
+                            best=std::max(best,extra);
+                    }
+                }
+                // Deux poses coutent deux tours. Seul un detour supplementaire
+                // au-dela de ce cout donne une priorite de combinaison.
+                score+=std::clamp(gain+best-2,0,std::min(best,2));
+            }
+        }
+    }
     int root = -1;
     bool needsCompaction = false;
+    bool referenceMode = false;
+    double extraReserveMs = 0;
+
+    // Sous le verrou, chaque enfant resolu est compte une seule fois.
+    // Un seul coup gagnant suffit. Une defaite exige que TOUS les coups,
+    // y compris les murs encore en attente, donnent la victoire a l'autre.
+    void prove(int index, int winner)
+    {
+        while (index >= 0 && tree[index].provenWinner < 0)
+        {
+            tree[index].provenWinner = winner;
+            index = tree[index].parent;
+            if (index < 0 || tree[index].provenWinner >= 0)
+            {
+                break;
+            }
+
+            auto& parent = tree[index];
+            if (parent.state.turn == winner)
+            {
+                continue;
+            }
+
+            ++parent.refuted;
+            if (parent.pendingCount || parent.refuted != parent.childCount)
+            {
+                break;
+            }
+        }
+    }
 
     explicit Impl(Evaluator eval) : evaluator(std::move(eval))
     {
@@ -263,7 +361,7 @@ struct MCTS::Impl
         }
 
         std::vector<Node> kept;
-        std::vector<Move> keptMoves;
+        std::vector<Pending> keptMoves;
         std::vector<int> oldIndices;
 
         kept.reserve(tree.size());
@@ -318,7 +416,7 @@ struct MCTS::Impl
     bool expand(int index, std::mt19937& rng, Clock::time_point deadline)
     {
         const auto& s = tree[index].state;
-        struct Ranked { Move move; int priority; };
+        struct Ranked { Move move; int priority; bool danger=false; };
         std::array<Ranked,136> pending;
         int count = 0;
         for (auto m : s.pawnMoves())
@@ -346,7 +444,8 @@ struct MCTS::Impl
                         int gain;
                         if (s.wallGain(m, paths, gain))
                         {
-                            pending[count++] = { m,std::clamp(gain,-8,8) };
+                            const int bonus = strategic && index==root ? std::max(0,wallScores[slot(m)]-std::max(0,gain)) : 0;
+                            pending[count++] = { m,std::clamp(gain,-8,8)+bonus };
                         }
                     }
                 }
@@ -361,6 +460,7 @@ struct MCTS::Impl
                 next.applyLegalMove(pending[i].move);
                 if (canFinish(next))
                 {
+                    pending[i].danger = true;
                     pending[i].priority -= 32;
                 }
             }
@@ -375,7 +475,8 @@ struct MCTS::Impl
         const auto offset = moves.size();
         for (int i = 0; i < count; ++i)
         {
-            moves.push_back(pending[i].move);
+            const auto m=pending[i].move;
+            moves.push_back({m.type,static_cast<std::uint8_t>(m.x),static_cast<std::uint8_t>(m.y),pending[i].danger});
         }
 
         tree[index].movesOffset = offset;
@@ -412,7 +513,7 @@ struct MCTS::Impl
             while (true)
             {
                 lock.lock();
-                if (context.stop.load() || context.started >= opt.maxIterations || Clock::now() >= deadline)
+                if (context.stop.load() || tree[root].provenWinner >= 0 || context.started >= opt.maxIterations || Clock::now() >= deadline)
                 {
                     break;
                 }
@@ -442,9 +543,10 @@ struct MCTS::Impl
                     // Elargissement progressif : approfondir les reponses et
                     // contre-murs sans attendre 128 simulations a chaque noeud.
                     const double width = 6 + 2*std::sqrt(static_cast<double>(tree[index].visits));
-                    if (tree[index].pendingCount > 0 && tree.size() < opt.maxNodes && tree[index].childCount < width)
+                    if (tree[index].pendingCount > 0 && tree.size() < opt.maxNodes && tree[index].childCount - tree[index].refuted < width)
                     {
-                        const auto move = moves[tree[index].movesOffset + tree[index].pendingCount - 1];
+                        const auto pending = moves[tree[index].movesOffset + tree[index].pendingCount - 1];
+                        const auto move = pending.move();
                         Node child;
                         child.state = tree[index].state;
                         child.previous = tree[index].previous;
@@ -462,6 +564,21 @@ struct MCTS::Impl
                         ++tree[index].childCount;
                         --tree[index].pendingCount;
                         index = next;
+                        if (!opt.referenceMode)
+                        {
+                            const auto& position = tree[index].state;
+                            const int winner = position.winner();
+                            if (winner >= 0)
+                            {
+                                prove(index, winner);
+                            }
+
+                            else if (pending.danger)
+                            {
+                                prove(index, position.turn);
+                            }
+                        }
+
                         ++depth;
                         break;
                     }
@@ -473,22 +590,41 @@ struct MCTS::Impl
 
                     const double sign = tree[index].state.turn == 0 ? 1.0 : -1.0;
                     double best = -std::numeric_limits<double>::infinity();
-                    int chosen = tree[index].firstChild;
+                    int chosen = -1;
                     const double logVisits = std::log(static_cast<double>(tree[index].visits)+1);
                     for (int c = tree[index].firstChild; c >= 0; c = tree[c].nextSibling)
                     {
                         const auto& child = tree[c];
+                        if (child.provenWinner >= 0)
+                        {
+                            continue;
+                        }
+
                         // UCT : moyenne du bon joueur + exploration - penalite temporaire.
-                        const double score = child.visits == 0 ? (child.inFlight == 0 ? std::numeric_limits<double>::infinity() : -0.1 * child.inFlight)
+                        double score = child.visits == 0 ? (child.inFlight == 0 ? std::numeric_limits<double>::infinity() : -0.1 * child.inFlight)
                             : sign * child.total / static_cast<double>(child.visits)
                             + opt.exploration * std::sqrt(logVisits / static_cast<double>(child.visits)) - 0.1 * child.inFlight
                             - (child.reversal ? 0.12 / std::sqrt(static_cast<double>(child.visits)) : 0.0);
 
+                        // Le biais disparait avec les visites. Un sous-arbre
+                        // promu profite lui aussi du plan recalcule ce tour.
+                        if (strategic && index==root && child.incoming.type!='P' && child.visits)
+                        {
+                            const auto& s=tree[index].state;
+                            const int stock=s.wallsLeft[s.turn];
+                            const int cost=1+(stock<=2)+(stock<s.wallsLeft[1-s.turn]);
+                            score+=0.18*(wallScores[slot(child.incoming)]-cost)/std::sqrt(static_cast<double>(child.visits));
+                        }
                         if (score > best)
                         {
                             best = score;
                             chosen = c;
                         }
+                    }
+
+                    if (chosen < 0)
+                    {
+                        break;
                     }
 
                     index = chosen;
@@ -497,13 +633,14 @@ struct MCTS::Impl
                 }
 
                 auto rollout = tree[index].state;
+                const int proof = tree[index].provenWinner;
                 auto history = tree[index].previous;
                 bool afterWall = tree[index].incoming.type != 'P';
                 lock.unlock();
 
-                for (int i = 0; i < opt.rolloutPlies && rollout.winner() < 0 && Clock::now() < deadline && !context.stop.load(); ++i)
+                for (int i = 0; proof < 0 && i < opt.rolloutPlies && rollout.winner() < 0 && Clock::now() < deadline && !context.stop.load(); ++i)
                 {
-                    const auto move = simulationMove(rollout,history[rollout.turn],afterWall,rng,deadline);
+                    const auto move = simulationMove(rollout,history[rollout.turn],afterWall,rng,deadline,strategic);
                     remember(history,rollout,move);
                     afterWall = move.type != 'P';
                     rollout.applyLegalMove(move);
@@ -516,7 +653,7 @@ struct MCTS::Impl
                     break;
                 }
 
-                const double value = valueForPlayerZero(rollout, evaluator);
+                const double value = proof < 0 ? valueForPlayerZero(rollout, evaluator) : (proof == 0 ? 1.0 : -1.0);
                 lock.lock();
                 for (int n = index; n >= 0; n = tree[n].parent)
                 {
@@ -567,15 +704,24 @@ struct MCTS::Impl
         }
 
         const auto begin = Clock::now();
-        const int margin = std::min(100, std::max(std::min(20,opt.budgetMs/10), std::max(1, opt.budgetMs / (opt.Cores>1 ? 25 : 50))));
+        // Garder davantage de marge en parallele, puis absorber temporairement
+        // les retards de jonction observes. Ne pas sacrifier plus de 20 % du
+        // budget aux retards precedents, notamment si l'arbitre change le budget.
+        const int historical = std::min(100, std::max(std::min(20,opt.budgetMs/10), std::max(1, opt.budgetMs / (opt.Cores>1 ? 25 : 50))));
+        const int base = std::max(historical, std::min(120, opt.budgetMs / (opt.Cores>1 ? 16 : 32)));
+        const int margin = opt.referenceMode ? historical : base + std::min(opt.budgetMs/5,static_cast<int>(extraReserveMs));
         const auto deadline = begin + std::chrono::milliseconds(std::max(0, opt.budgetMs - margin));
         SearchResult result;
+        result.reserveMs = margin;
         result.move = forwardMove(initial, initial.pawnMoves());
 
         try
         {
             // Un plateau inattendu invalide le cache, sans risque de jouer un ancien coup.
-            bool reused = root >= 0 && tree[root].state == initial;
+            const bool useWalls=opt.strategicWalls && !opt.referenceMode;
+            bool reused = root >= 0 && tree[root].state == initial && referenceMode == opt.referenceMode && strategic==useWalls;
+            strategic=useWalls;
+            referenceMode = opt.referenceMode;
             if (!reused)
             {
                 resetTo(initial);
@@ -598,6 +744,7 @@ struct MCTS::Impl
             first.applyLegalMove(result.move);
             if (first.winner() == initial.turn)
             {
+                result.provenWinner = initial.turn;
                 result.nodes = tree.size();
                 result.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
                 return result;
@@ -618,6 +765,9 @@ struct MCTS::Impl
                 }
             }
             const bool safeFallback = !canFinish(first);
+            // Au plus 5 % du budget, plafonne a 3 ms, avant les travailleurs.
+            if (strategic && opt.maxIterations>0 && opt.maxNodes>1 && tree[root].provenWinner<0)
+                planWalls(initial,std::min(deadline,begin+std::chrono::microseconds(std::min(opt.budgetMs,60)*50)));
             tree.reserve(std::min<std::size_t>(opt.maxNodes, 4096));
             SearchContext context;
             // Declare APRES toutes les donnees partagees. En cas d'exception,
@@ -671,6 +821,7 @@ struct MCTS::Impl
             }
 
             result.iterations = context.completed;
+            result.provenWinner = tree[root].provenWinner;
 
             // Choix final sans bonus d'exploration : N, puis Q du joueur courant.
             // Les visites conservees font partie de la decision, pas du budget de cet appel.
@@ -680,7 +831,18 @@ struct MCTS::Impl
             for (int c = tree[root].firstChild; c >= 0; c = tree[c].nextSibling)
             {
                 const auto& child = tree[c];
-                if (!child.visits || (safeFallback && canFinish(child.state)))
+                if (child.provenWinner == initial.turn)
+                {
+                    result.move = child.incoming;
+                    break;
+                }
+
+                if (child.provenWinner >= 0 && result.provenWinner < 0)
+                {
+                    continue;
+                }
+
+                if (!child.visits || (opt.referenceMode && safeFallback && canFinish(child.state)))
                 {
                     continue;
                 }
@@ -694,8 +856,30 @@ struct MCTS::Impl
                 }
             }
 
+            // Si tous les enfants examines perdent, essayer un coup encore
+            // inconnu plutot que de rejouer une defaite deja demontree.
+            if (chosen < 0 && result.provenWinner < 0 && tree[root].refuted)
+            {
+                for (int i=tree[root].pendingCount; i>0; --i)
+                {
+                    const auto pending = moves[tree[root].movesOffset+i-1];
+                    const auto m = pending.move();
+                    if (!pending.danger)
+                    {
+                        result.move=m;
+                        break;
+                    }
+                }
+            }
+
             result.nodes = tree.size();
             result.elapsedMs = std::chrono::duration<double, std::milli>(Clock::now()-begin).count();
+            if (!opt.referenceMode)
+            {
+                const double delay = result.elapsedMs - (opt.budgetMs-margin);
+                extraReserveMs = std::clamp(std::max(extraReserveMs*0.85, delay+2-base),0.0,250.0);
+            }
+
             return result;
         }
 
@@ -752,7 +936,11 @@ void MCTS::advance(Move move, const GameState& resultingState)
     impl->tree[impl->root].previous = previous;
 }
 
-void MCTS::reset() { impl->clear(); }
+void MCTS::reset()
+{
+    impl->clear();
+    impl->extraReserveMs = 0;
+}
 
 // Une instance temporaire preserve le comportement des anciens appels search().
 SearchResult search(const GameState& state, const SearchOptions& options, const Evaluator& evaluator)

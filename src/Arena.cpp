@@ -44,10 +44,10 @@ int main(int argc, char* argv[])
     using namespace quoridor;
     try
     {
-        if (argc < 8 || argc>11)
+        if (argc < 8 || argc>13)
         {
             throw std::invalid_argument(
-                "Usage: Arena A B NEW_directory games budget_ms threads seed [max_plies=300] [iterations=100000] [opening_plies=4]\n"
+                "Usage: Arena A B NEW_directory games budget_ms threads seed [max_plies=300] [iterations=100000] [opening_plies=4] [reference_B=0] [classic_walls_B=0]\n"
                 "A/B: heuristic or model directory. Games must be even. Openings are paired and colours swapped.");
         }
 
@@ -56,6 +56,8 @@ int main(int argc, char* argv[])
         const int maxPlies=argc>8 ? number(argv[8],10,10000) : 300;
         const int iterations=argc>9 ? number(argv[9],1,10000000) : 100000;
         const int openingPlies=argc>10 ? number(argv[10],0,8) : 4;
+        const bool referenceB=argc>11 && number(argv[11],0,1)!=0;
+        const bool classicB=referenceB || (argc>12 && number(argv[12],0,1)!=0);
 
         if (games % 2)
         {
@@ -80,6 +82,8 @@ int main(int argc, char* argv[])
 
         manifest<<"A="<<argv[1]<<"\nB="<<argv[2]<<"\ngames="<<games<<"\nbudget_ms="<<budget<<"\nthreads="<<threads
                 <<"\nseed="<<seed<<"\nmax_plies="<<maxPlies<<"\niterations="<<iterations<<"\nopening_plies="<<openingPlies
+                <<"\nreference_B="<<referenceB
+                <<"\nstrategic_walls_A=1\nstrategic_walls_B="<<!classicB
                 <<"\nIn-process matches; no process/protocol isolation. Overtime is recorded, not forfeited.\n";
 
         // Copier les poids exacts rend le resultat interpretable si le dossier
@@ -97,7 +101,7 @@ int main(int argc, char* argv[])
         results<<"game,pair,a_color,winner_agent,status,plies,overtime_a,overtime_b,max_ms_a,max_ms_b\n";
         records<<"QUORIDOR_SELFPLAY_V1\n";
         positions<<"game,ply,turn,p0x,p0y,p1x,p1y,walls0,walls1,horizontal,vertical,label,status\n";
-        timings << "game,ply,agent,elapsed_ms,budget_ms,iterations\n";
+        timings << "game,ply,agent,elapsed_ms,budget_ms,iterations,reserve_ms,proven_winner,move,x,y\n";
         int winsA=0,winsB=0,repeated=0,truncated=0,errors=0;
         long long overA=0,overB=0;
         for (int game=0;game<games;++game)
@@ -127,11 +131,13 @@ int main(int argc, char* argv[])
                 try
                 {
                     options.seed=seed+static_cast<unsigned>(game/2)*100003u+static_cast<unsigned>(moves.size());
+                    options.referenceMode = referenceB && agent==1;
+                    options.strategicWalls = !(classicB && agent==1);
                     const auto begin=std::chrono::steady_clock::now();
                     const auto result=(state.turn==0 ? player0 : player1).search(state,options);
                     const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
                     maxMs[agent]=std::max(maxMs[agent],ms);
-                    timings << game << ',' << moves.size() << ',' << (agent==0 ? 'A' : 'B') << ',' << ms << ',' << budget << ',' << result.iterations << '\n';
+                    timings << game << ',' << moves.size() << ',' << (agent==0 ? 'A' : 'B') << ',' << ms << ',' << budget << ',' << result.iterations << ',' << result.reserveMs << ',' << result.provenWinner << ',' << result.move.type << ',' << result.move.x << ',' << result.move.y << '\n';
                     if (ms > budget)
                     {
                         ++overtime[agent];
@@ -229,7 +235,7 @@ int main(int argc, char* argv[])
                 records<<'\n';
             }
 
-            results.flush(); records.flush(); positions.flush();
+            results.flush(); records.flush(); positions.flush(); timings.flush();
             std::cout<<"Game "<<game+1<<'/'<<games<<": "<<status<<" winner="<<winningAgent<<" plies="<<moves.size()<<std::endl;
         }
 
