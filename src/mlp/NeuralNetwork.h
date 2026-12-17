@@ -1,10 +1,11 @@
-﻿#pragma once
+#pragma once
 
 #include <cstddef>
 #include <random>
 #include <filesystem>
 #include <functional>
 #include <vector>
+#include <span>
 
 // Transformation appliquee apres la somme ponderee d'un neurone.
 // Les activations non lineaires permettent d'apprendre autre chose qu'une fonction affine.
@@ -68,6 +69,8 @@ public:
     NeuralNetwork(const std::vector<std::size_t>& topology, const std::vector<Activation>& activations, Loss loss, unsigned int seed = 42);
 
     // Inference seule : calcule les sorties sans apprendre ni modifier les poids.
+    // Sortie scalaire pour le jeu. Les tampons ne sont pas partages entre threads.
+    double PredictScalar(std::span<const double> inputs) const;
     std::vector<double> Predict(const std::vector<double>& inputs) const;
 
     // Une mise a jour sur un exemple ; renvoie la perte AVANT cette correction.
@@ -118,6 +121,7 @@ private:
     std::vector<Activation> activationTypes;
     Loss lossType = Loss::SquaredError;
 
+    void ComputeLayer(std::size_t l, std::span<const double> previous, std::vector<double>& current, std::vector<double>* outputLogits) const;
     static double Sigmoid(double value);
     static double Activate(double value, Activation type);
     static double Derivative(double activation, Activation type);

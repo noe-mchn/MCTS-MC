@@ -137,7 +137,7 @@ GoalPath GameState::goalPath(int player) const
 
 int GameState::findPath(int player, GoalPath* path) const
 {
-    std::array<int,81> parent;
+    std::array<std::uint8_t,81> parent;
     if (player < 0 || player > 1 || !inside(pawns[player]))
     {
         throw std::invalid_argument("Invalid player/position");
@@ -145,24 +145,25 @@ int GameState::findPath(int player, GoalPath* path) const
 
     // 81 cases au maximum, chacune enfilee une seule fois : une file fixe suffit.
     // -1 marque une case non visitee ; head lit la file, tail ajoute a sa fin.
-    std::array<int, 81> distance;
+    std::array<std::int8_t,81> distance;
     distance.fill(-1);
-    std::array<Position, 81> queue;
-    int head = 0, tail = 0;
-    queue[tail++] = pawns[player];
-    distance[pawns[player].y * 9 + pawns[player].x] = 0;
-    const int goal = player == 0 ? 8 : 0;
-
-    while (head < tail)
+    std::array<std::uint8_t,81> queue;
+    int head=0, tail=0;
+    const int first=pawns[player].y*9+pawns[player].x;
+    queue[tail++]=static_cast<std::uint8_t>(first);
+    distance[first]=0;
+    const int goal=player==0 ? 8 : 0;
+    while (head<tail)
     {
-        const auto p = queue[head++];
-        const int d = distance[p.y * 9 + p.x];
-        if (p.y == goal)
+        const int id=queue[head++];
+        const int d=distance[id];
+        const int y=id/9, x=id%9;
+        if (y==goal)
         {
             // Le BFS ordinaire n'a pas besoin de reconstruire la trajectoire.
             if (path)
             {
-                int cell = p.y*9+p.x;
+                int cell = id;
                 while (distance[cell] > 0)
                 {
                     const int previous = parent[cell];
@@ -183,28 +184,40 @@ int GameState::findPath(int player, GoalPath* path) const
             return d;
         }
 
-        for (auto dir : directions)
+        auto visit=[&](int next, std::uint64_t blocked)
         {
-            const auto next = plus(p, dir);
-            if (!connected(p, next))
+            if (distance[next] >= 0 || blocked)
             {
-                continue;
+                return;
             }
 
-            auto& nd = distance[next.y * 9 + next.x];
-            if (nd >= 0)
-            {
-                continue;
-            }
-
-            // Marquer la case avant de l'enfiler evite que plusieurs voisins l'ajoutent encore.
-            nd = d + 1;
+            distance[next]=static_cast<std::int8_t>(d+1);
             if (path)
             {
-                parent[next.y * 9 + next.x] = p.y * 9 + p.x;
+                parent[next] = static_cast<std::uint8_t>(id);
             }
 
-            queue[tail++] = next;
+            queue[tail++]=static_cast<std::uint8_t>(next);
+        };
+
+        if (x < 8)
+        {
+            visit(id + 1, vertical & verticalPassages[y * 8 + x]);
+        }
+
+        if (x > 0)
+        {
+            visit(id - 1, vertical & verticalPassages[y * 8 + x - 1]);
+        }
+
+        if (y < 8)
+        {
+            visit(id + 9, horizontal & horizontalPassages[id]);
+        }
+
+        if (y > 0)
+        {
+            visit(id - 9, horizontal & horizontalPassages[id - 9]);
         }
     }
 

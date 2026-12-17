@@ -16,7 +16,7 @@ constexpr const char* FullSchema = "QUORIDOR_VALUE_FULL141_ABSOLUTE_V1";
 constexpr std::array<double, 12> Scales{{20,20,20,10,10,10,8,8,8,8,8,8}};
 }
 
-std::vector<double> normalizeValueFeatures(const RawValueFeatures& raw)
+static RawValueFeatures normalized(const RawValueFeatures& raw)
 {
     for (double value : raw)
     {
@@ -51,13 +51,19 @@ std::vector<double> normalizeValueFeatures(const RawValueFeatures& raw)
         throw std::invalid_argument("Inconsistent derived value features");
     }
 
-    std::vector<double> result(12);
+    RawValueFeatures result;
     for (std::size_t i = 0; i < 12; ++i)
     {
         result[i] = raw[i] / Scales[i];
     }
 
     return result;
+}
+
+std::vector<double> normalizeValueFeatures(const RawValueFeatures& raw)
+{
+    const auto data=normalized(raw);
+    return {data.begin(),data.end()};
 }
 
 // Memes 12 valeurs que les colonnes *_before, avant de choisir un coup.
@@ -79,22 +85,26 @@ RawValueFeatures valueFeatures(const GameState& state)
              static_cast<double>(std::abs(q.x-4)+std::abs(q.y-4))}};
 }
 
-std::vector<double> fullValueFeatures(const GameState& state)
+// Encodage commun aux journaux et au jeu. Les 141 entrees tiennent sur la pile.
+static std::array<double,141> encodeFull(const GameState& state)
 {
-    auto features = normalizeValueFeatures(valueFeatures(state));
-    features.reserve(141);
-    features.push_back(static_cast<double>(state.turn));
-    for (int bit = 0; bit < 64; ++bit)
+    std::array<double,141> features;
+    const auto base=normalized(valueFeatures(state));
+    std::copy(base.begin(),base.end(),features.begin());
+    features[12]=state.turn;
+    for (int bit=0;bit<64;++bit)
     {
-        features.push_back(static_cast<double>((state.horizontal >> bit) & 1));
-    }
-
-    for (int bit = 0; bit < 64; ++bit)
-    {
-        features.push_back(static_cast<double>((state.vertical >> bit) & 1));
+        features[13+bit]=static_cast<double>((state.horizontal>>bit)&1);
+        features[77+bit]=static_cast<double>((state.vertical>>bit)&1);
     }
 
     return features;
+}
+
+std::vector<double> fullValueFeatures(const GameState& state)
+{
+    const auto data=encodeFull(state);
+    return {data.begin(),data.end()};
 }
 
 ValueModel::ValueModel(NeuralNetwork valueNetwork) : network(std::move(valueNetwork))
@@ -152,12 +162,13 @@ double ValueModel::evaluate(const GameState& state) const
         return state.winner() == state.turn ? 1.0 : -1.0;
     }
 
-    const auto prediction=network.Predict(fullBoard ? fullValueFeatures(state) : normalizeValueFeatures(valueFeatures(state)));
-    if (!std::isfinite(prediction[0]))
+    const auto prediction=fullBoard ? network.PredictScalar(encodeFull(state))
+                                    : network.PredictScalar(normalized(valueFeatures(state)));
+    if (!std::isfinite(prediction))
     {
         throw std::runtime_error("Non-finite network prediction");
     }
 
-    return std::clamp(prediction[0],-1.0,1.0);
+    return std::clamp(prediction,-1.0,1.0);
 }
 }

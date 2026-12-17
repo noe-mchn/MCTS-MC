@@ -1,12 +1,17 @@
 @echo off
 setlocal
+if /I "%~1"=="--mobility" (
+  set "QUORIDOR_PROFILE=Mobility"
+  shift /1
+)
 if /I "%~1"=="--heuristic" (
   set "QUORIDOR_MODEL="
 ) else (
   if not "%~1"=="" (
-    echo Usage: play-ai.bat [--heuristic]
+    echo Usage: play-ai.bat [--mobility] [--heuristic]
     exit /b 1
   )
+  if not defined QUORIDOR_MODEL if exist "%~dp0..\models\full141-v1\value.meta" set "QUORIDOR_MODEL=%~dp0..\models\full141-v1"
   if not defined QUORIDOR_MODEL if exist "%~dp0..\models\hf12\value.meta" set "QUORIDOR_MODEL=%~dp0..\models\hf12"
 )
 set "AI_BINARY=%~dp0..\build\Release\MonIA.exe"

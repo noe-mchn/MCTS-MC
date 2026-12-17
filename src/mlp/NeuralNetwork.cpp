@@ -1,4 +1,4 @@
-﻿#include "NeuralNetwork.h"
+#include "NeuralNetwork.h"
 
 #include <cmath>
 #include <algorithm>
@@ -182,60 +182,94 @@ std::vector<std::vector<double>> NeuralNetwork::Forward(const std::vector<double
     std::vector<std::vector<double>> activations{inputs};
     for (std::size_t l = 0; l < layers.size(); ++l)
     {
-        const auto& layer = layers[l];
-        const auto& previous = activations.back();
         std::vector<double> current;
-        current.reserve(layer.size());
-        for (const auto& neuron : layer)
-        {
-            double sum = neuron.bias;
-            for (std::size_t i = 0; i < previous.size(); ++i)
-            {
-                sum += neuron.weights[i] * previous[i];
-            }
-
-            if (!std::isfinite(sum))
-            {
-                throw std::overflow_error("Somme non finie : normaliser les entrees ou les parametres.");
-            }
-
-            current.push_back(sum);
-        }
-
-        if (outputLogits && l + 1 == layers.size())
-        {
-            *outputLogits = current;
-        }
-
-        if (activationTypes[l] == Activation::Softmax)
-        {
-            // softmax(z)_j = exp(z_j-max(z)) / somme_k(exp(z_k-max(z))).
-            // Soustraire le maximum ne change pas le resultat et evite les debordements.
-            const double maximum = *std::max_element(current.begin(), current.end());
-            double total = 0.0;
-            for (double& value : current)
-            {
-                value = std::exp(value - maximum);
-                total += value;
-            }
-
-            for (double& value : current)
-            {
-                value /= total;
-            }
-        }
-
-        else
-        {
-            for (double& value : current)
-            {
-                value = Activate(value, activationTypes[l]);
-            }
-        }
-        activations.push_back(current);
+        ComputeLayer(l,activations.back(),current,outputLogits);
+        activations.push_back(std::move(current));
     }
 
     return activations;
+}
+
+// Meme ordre de calcul pendant le jeu et l'apprentissage, y compris Softmax.
+void NeuralNetwork::ComputeLayer(std::size_t l, std::span<const double> previous, std::vector<double>& current, std::vector<double>* outputLogits) const
+{
+    const auto& layer = layers[l];
+    current.clear();
+    current.reserve(layer.size());
+    for (const auto& neuron : layer)
+    {
+        double sum = neuron.bias;
+        for (std::size_t i = 0; i < previous.size(); ++i)
+        {
+            sum += neuron.weights[i] * previous[i];
+        }
+
+        if (!std::isfinite(sum))
+        {
+            throw std::overflow_error("Somme non finie : normaliser les entrees ou les parametres.");
+        }
+
+        current.push_back(sum);
+    }
+
+    if (outputLogits && l + 1 == layers.size())
+    {
+        *outputLogits = current;
+    }
+
+    if (activationTypes[l] == Activation::Softmax)
+    {
+        // softmax(z)_j = exp(z_j-max(z)) / somme_k(exp(z_k-max(z))).
+        // Soustraire le maximum ne change pas le resultat et evite les debordements.
+        const double maximum = *std::max_element(current.begin(), current.end());
+        double total = 0.0;
+        for (double& value : current)
+        {
+            value = std::exp(value - maximum);
+            total += value;
+        }
+
+        for (double& value : current)
+        {
+            value /= total;
+        }
+    }
+
+    else
+    {
+        for (double& value : current)
+        {
+            value = Activate(value, activationTypes[l]);
+        }
+    }
+}
+
+// Seule la couche precedente est necessaire en inference. Apres le premier
+// appel, les deux vecteurs conservent leur capacite pour chaque travailleur.
+double NeuralNetwork::PredictScalar(std::span<const double> inputs) const
+{
+    if (inputs.size() != inputCount || layers.empty() || layers.back().size() != 1)
+    {
+        throw std::invalid_argument("Invalid scalar inference dimensions");
+    }
+
+    for (double value : inputs)
+    {
+        if (!std::isfinite(value))
+        {
+            throw std::invalid_argument("Non-finite network input");
+        }
+    }
+
+    thread_local std::vector<double> buffers[2];
+    for (std::size_t l=0;l<layers.size();++l)
+    {
+        auto& next=buffers[l%2];
+        ComputeLayer(l,inputs,next,nullptr);
+        inputs=next;
+    }
+
+    return inputs.front();
 }
 
 // Utilise la propagation avant et ne renvoie que la derniere couche : aucune mise a jour.
@@ -340,12 +374,14 @@ double NeuralNetwork::AccumulateGradient(const TrainingSample& sample, std::vect
 {
     const auto& expected = sample.expected;
     std::vector<double> logits;
+
     // 1. Recalcule les activations avec les poids actuels et garde les valeurs intermediaires.
     const auto activations = Forward(sample.inputs, &logits);
     std::vector<std::vector<double>> deltas(layers.size());
     const std::size_t last = layers.size() - 1;
     deltas[last].resize(expected.size());
     const double cost = SampleLoss(activations.back(), expected, logits);
+
     // 2. Delta de sortie : dC/dz = (dC/da) * f'(z) pour la perte quadratique.
     // Donc delta_j = (a_j-y_j)*f'(z_j).
     // Pour softmax + entropie croisee, le calcul vectoriel se simplifie en p_j-y_j.
@@ -519,11 +555,13 @@ TrainingResult NeuralNetwork::Fit(const std::vector<TrainingSample>& samples, co
 
     while (result.epochs < options.maxEpochs && result.loss > options.targetLoss)
     {
+        std::vector<TrainingSample> batch;
+
         std::shuffle(order.begin(), order.end(), generator);
         for (std::size_t start = 0; start < order.size();)
         {
             const auto count = (std::min)(options.batchSize, order.size() - start);
-            std::vector<TrainingSample> batch;
+            batch.clear();
             batch.reserve(count);
             for (std::size_t i = 0; i < count; ++i)
             {

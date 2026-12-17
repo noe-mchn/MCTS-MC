@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 
 namespace quoridor
 {
@@ -25,8 +26,10 @@ struct SearchOptions
     // Profondeur maximale de la descente ; la simulation courte s'ajoute ensuite.
     int maxDepth = 80;
 
-    // Limite le nombre de noeuds crees, pas directement le nombre d'octets alloues.
-    std::size_t maxNodes = 20000;
+    // Une simulation peut creer un enfant. Laisser de la place pour les
+    // 100 000 simulations ordinaires, la racine et une branche reutilisee.
+    // Ce plafond inclut les noeuds conserves du tour precedent.
+    std::size_t maxNodes = 120000;
 
     // Coefficient UCT : augmenter sa valeur encourage les branches peu visitees.
     double exploration = 1.4142135623730951;
@@ -37,7 +40,21 @@ struct SearchOptions
     // Mode temoin d'Arena, sans preuves et avec la marge historique de MG 5.0.
     bool referenceMode = false;
     // Desactiver pour mesurer les murs avec le meme Solver et le meme delai.
-    bool strategicWalls = true;
+    bool strategicWalls = false;
+    // Variantes independantes pour les essais a poids constants.
+    bool exactEndgame = true;
+    bool preferProgress = false;
+    bool saveWalls = false;
+    // Verifier les gains forces en deux coups et les defenses uniques a la racine.
+    bool tactical = false;
+    // Profil Mobility : retours, sauts et valeur des murs restants.
+    bool mobility = false;
+    // Uniquement si la valeur depend du plateau et de poids immuables.
+    // Les evaluateurs externes avec effets de bord restent compatibles.
+    bool cacheEvaluations = false;
+    // Positions reelles avant le tour courant. La vue ne vit que pendant
+    // search() et ne doit pas etre modifiee tant que les threads travaillent.
+    std::span<const GameState> priorPositions{};
 };
 
 // Coup retenu et mesures de cet appel. iterations ne compte que les nouvelles
@@ -46,6 +63,12 @@ struct SearchResult
 {
     Move move;
     int iterations = 0;
+    int cacheHits = 0;
+    // Simulations terminees qui ont commence avec un arbre deja plein.
+    // Les visites reutilisees ne sont pas incluses dans ce compteur.
+    int fullTreeIterations = 0;
+    // Nombre de visites anterieures du plateau obtenu (plafonne a deux).
+    int priorOccurrences = 0;
     std::size_t nodes = 0;
     double elapsedMs = 0;
     std::size_t reusedNodes = 0;
@@ -53,6 +76,8 @@ struct SearchResult
     // Identifiant absolu du gagnant demontre, ou -1 si la recherche ne sait pas.
     int provenWinner = -1;
     int reserveMs = 0;
+    // Une table complete peut aussi conclure a un cycle sans victoire forcee.
+    bool exactEndgame = false;
 };
 
 // Contrat : evaluer du point de vue du joueur AU TRAIT, idealement dans [-1,+1].
