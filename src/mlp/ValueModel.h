@@ -39,7 +39,7 @@ public:
     // Copie independante pour l'apprentissage hors partie : jamais de poids
     // modifiables exposes aux travailleurs qui utilisent ce modele en inference.
     NeuralNetwork trainingCopy() const { return network; }
-    // Lecture seule : Predict utilise des temporaires locaux. Une meme instance
+    // Lecture seule : PredictScalar utilise des tampons par thread. Une meme instance
     // const peut donc etre partagee entre les travailleurs, sans entrainement concurrent.
     double evaluate(const GameState& state) const;
 private:
